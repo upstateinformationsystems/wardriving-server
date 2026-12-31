@@ -1,0 +1,38 @@
+# Wardriving server — systemd USER unit (TEMPLATE)
+#
+# Install: mkdir -p ~/.config/systemd/user && cp systemd/wardriving.service ~/.config/systemd/user/
+# Enable + start:  systemctl --user daemon-reload && systemctl --user enable --now wardriving.service
+#
+# SECRETS: do NOT write real credentials into this tracked file. The live unit
+# at ~/.config/systemd/user/wardriving.service holds the real WARD_SECRET and is
+# NOT in git. If you must version a secret reference, point to EnvironmentFile=
+# (a root-only file outside the repo) instead of inlining the value here.
+#
+# Serial note: the service runs as your login user; ensure that user is in the
+# `dialout` group (sudo usermod -aG dialout $USER) and re-login for it to apply,
+# or grant access another way. Set WARD_INGEST_PORT to your device node.
+
+[Unit]
+Description=Wardriving server for Meshtastic (self-hosted coverage)
+After=network-online.target
+
+[Service]
+Type=simple
+# NB: uses ~/wardriving-server symlink (project dir has spaces; systemd
+# WorkingDirectory doesn't honor \x20 escapes reliably)
+WorkingDirectory=%h/wardriving-server
+# waitress serves REST (WARD_PORT) + websockets lib serves live /ws (WARD_WS_PORT)
+ExecStart=%h/wardriving-server/.venv/bin/python -m wardriving
+Environment=WARD_INGEST_MODE=serial
+Environment=WARD_INGEST_PORT=/dev/ttyUSB0
+Environment=WARD_DB=%h/wardriving-server/wardriving.db
+Environment=WARD_PORT=8000
+Environment=WARD_WS_PORT=8001
+# WARD_SECRET is set in the LIVE unit (~/.config/systemd/user), NOT tracked here.
+# isolate from any parent PYTHONPATH leak (deps live in this venv)
+Environment=PYTHONPATH=
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<!--
+  Copyright (C) 2026 Upstate Information Systems, LLC (hello@upstateinformationsystems.com)
+  GPL-3.0-or-later. SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wardriving mobile UX — 3 approaches, same screen</title>
+<style>
+  :root{--bg:#0f1115;--panel:rgba(23,27,34,.96);--border:#262a33;--text:#d7dae0;--muted:#8b93a1;--accent:#4ade80;--sel:#38bdf8;--danger:#f87171}
+  *{box-sizing:border-box}
+  body{margin:0;background:#0a0c10;color:var(--text);font-family:system-ui,-apple-system,sans-serif;padding:24px}
+  h1{font-size:20px;margin:0 0 4px}
+  .sub{color:var(--muted);font-size:13px;margin-bottom:22px;max-width:90ch;line-height:1.5}
+  .phones{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start}
+  .phone{width:320px;background:#000;border-radius:40px;padding:14px;box-shadow:0 20px 60px rgba(0,0,0,.6);border:2px solid #1c2129}
+  .phone-head{display:flex;justify-content:space-between;align-items:center;padding:6px 10px 10px}
+  .phone-head .title{font-size:13px;color:var(--muted)} .phone-head .badge{font-size:11px;color:var(--sel)}
+  .screen{position:relative;height:620px;border-radius:28px;overflow:hidden}
+  .label{text-align:center;margin-top:14px}
+  .label .tag{display:inline-block;background:var(--sel);color:#062033;font-weight:700;font-size:14px;padding:5px 16px;border-radius:20px}
+  .label .desc{color:var(--muted);font-size:12px;margin-top:8px;line-height:1.5;min-height:3.4em}
+
+  /* --- SAME MAP in all three --- */
+  .map{position:absolute;inset:0;background:#161c26}
+  .map .ski{position:absolute;background:rgba(74,222,128,.10)}
+  .map .ls{position:absolute;background:#202838;height:1px}
+  .gridcell{position:absolute;background:rgba(74,222,128,.16);border:1px solid rgba(74,222,128,.35);border-radius:3px}
+  .gridcell.drop{background:rgba(248,113,113,.14);border-color:rgba(248,113,113,.4)}
+  .node{position:absolute;width:12px;height:12px;border-radius:50%;border:2px solid rgba(255,255,255,.85)}
+  .pill{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.6);backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.08);border-radius:20px;padding:6px 14px;font-size:11px;display:flex;gap:10px;z-index:3;white-space:nowrap}
+  .pill .ok{color:var(--accent)} .pill .mid{color:#facc15} .pill .m{color:var(--muted)}
+
+  /* ---------------- OPTION A : bottom nav tabs ---------------- */
+  .nav{position:absolute;bottom:0;left:0;right:0;height:58px;background:rgba(20,24,31,.98);border-top:1px solid var(--border);display:flex;z-index:5}
+  .nav .tab{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--muted);font-size:9px}
+  .nav .tab.on{color:var(--sel)} .nav .tab svg{width:20px;height:20px}
+  /* NAV SHEET that the Map tab presents for reveal-categories */
+  .navsheet{position:absolute;left:0;right:0;bottom:58px;background:var(--panel);border-top:1px solid var(--border);padding:6px 10px 10px;z-index:6;border-radius:18px 18px 0 0}
+  .grip{width:36px;height:4px;background:var(--border);border-radius:3px;margin:5px auto 7px}
+  .row{display:flex;justify-content:space-between;align-items:center;padding:12px 4px;border-bottom:1px solid var(--border);font-size:13px}
+  .row:last-child{border:none}
+  .row .km{color:var(--muted);font-size:11px}
+  .seg{display:flex;gap:4px;padding:10px 2px}
+  .seg .cell{flex:1;text-align:center;padding:9px 2px;font-size:11px;border:1px solid var(--border);border-radius:8px;color:var(--muted)}
+  .seg .cell.on{color:#052014;background:var(--accent);border-color:var(--accent);font-weight:600}
+
+  /* ---------------- OPTION B : single expandable sheet ---------------- */
+  .bsheet{position:absolute;left:0;right:0;bottom:0;background:var(--panel);border-radius:22px 22px 0 0;border-top:1px solid var(--border);padding:8px 14px 0;z-index:4}
+  .bsheet .btn{display:flex;justify-content:space-between;align-items:center;padding:13px 2px;border-bottom:1px solid var(--border);font-size:14px;font-weight:600}
+  .bsheet .btn:last-child{border:none}
+  .bsheet .btn .ch{color:var(--muted);font-weight:400;font-size:12px}
+  .expanded{display:none}
+  .sheet-exp .expanded{display:block}
+  .switch{display:flex;align-items:center;justify-content:space-between;padding:9px 2px;font-size:12px;color:var(--muted)}
+  .toggle{width:40px;height:22px;border-radius:12px;background:var(--accent);position:relative}
+  .toggle::after{content:"";position:absolute;top:2px;right:2px;width:18px;height:18px;border-radius:50%;background:#fff}
+
+  /* ---------------- OPTION C : FAB + slim sheet ---------------- */
+  .fab{margin:8px 14px 0}
+  .fab-row{display:flex;gap:8px;align-items:center}
+  .fab .connect{background:#1d7f4f;color:#fff;flex:1;text-align:center;padding:14px;border-radius:14px;font-weight:700;font-size:15px}
+  .report{background:rgba(255,255,255,.08);padding:14px;border-radius:14px;font-size:13px;text-align:center}
+  .slimSheet{position:absolute;left:0;right:0;bottom:0;background:var(--panel);border-radius:20px 20px 0 0;border-top:1px solid var(--border);padding:6px 14px 14px;z-index:4}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;padding:10px 2px}
+  .chip{padding:8px 12px;font-size:12px;border-radius:20px;background:rgba(255,255,255,.06);border:1px solid var(--border);color:var(--muted)}
+</style>
+</head>
+<body>
+<h1>Wardriving mobile — <span style="color:var(--sel)">the map screen</span> in 3 UX approaches</h1>
+<div class="sub">The same wireframe screen — full coverage map with status pill and session route — shown three ways. The chrome differs; the content is identical so you can compare the approaches directly. Choose by <b>label</b>.</div>
+
+<div class="phones">
+
+  <!-- ============ OPTION A: bottom navigation bar ============ -->
+  <div>
+    <div class="phone">
+      <div class="phone-head"><span class="title">Wardriving</span><span class="badge">A·bottom-nav</span></div>
+      <div class="screen" style="background:#0f1115">
+        <div class="map">
+          <div class="pill"><span class="ok">● server ok</span><span class="mid">● WS live</span><span class="m">243 nodes</span></div>
+          <div class="gridcell" style="left:56px;top:130px;width:80px;height:60px"></div>
+          <div class="gridcell" style="left:180px;top:210px;width:74px;height:90px"></div>
+          <div class="gridcell" style="left:96px;top:320px;width:96px;height:66px"></div>
+          <div class="gridcell drop" style="left:210px;top:380px;width:60px;height:50px"></div>
+          <div class="node" style="left:80px;top:160px;background:#4ade80"></div>
+          <div class="node" style="left:210px;top:250px;background:#38bdf8"></div>
+          <div class="node" style="left:140px;top:360px;background:#f87171"></div>
+          <div class="node" style="left:235px;top:405px;background:#a78bfa"></div>
+          <div class="ls" style="left:90px;top:160px;width:120px;transform-origin:0 0"></div>
+          <div class="ski" style="left:70px;top:300px;width:150px;height:150px;border-radius:50%"></div>
+        </div>
+        <div class="/****/"></div>
+        <div class="navsheet">
+          <div class="grip"></div>
+          <div class="row"><span>🔌 Radio connection</span><span class="km">not connected</span></div>
+          <div class="row"><span>Filters</span><span class="km">All proven</span></div>
+          <div class="row"><span>Map tiles</span><span class="km">Streets (dark)</span></div>
+          <div class="row"><span>Palette</span><span class="km">Default</span></div>
+          <div class="row"><span>Noise floor</span><span class="km">-92 dBm</span></div>
+        </div>
+        <div class="nav">
+          <div class="tab on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3 9 9-9 9-9-9z"/><circle cx="12" cy="12" r="3"/></svg>Map</div>
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 15 L12 4 l9 11z"/><circle cx="12" cy="15" r="2.5"/></svg>Drive</div>
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6"/><path d="m20 20-4-4M8 11h6M11 8v6"/></svg>Explore</div>
+          <div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Settings</div>
+        </div>
+      </div>
+    </div>
+    <div class="label"><div class="tag">OPTION A</div><div class="desc">Bottom navigation bar. Map is the default tab; a tap-to-expand sheet from the Map tab holds quick settings. Drive / Explore / Settings are separate screens.</div></div>
+  </div>
+
+  <!-- ============ OPTION B: single expandable sheet ============ -->
+  <div>
+    <div class="phone">
+      <div class="phone-head"><span class="title">Wardriving</span><span class="badge">B·one-sheet</span></div>
+      <div class="screen" style="background:#0f1115">
+        <div class="map">
+          <div class="pill"><span class="ok">● server ok</span><span class="mid">● WS live</span><span class="m">243 nodes</span></div>
+          <div class="gridcell" style="left:56px;top:130px;width:80px;height:60px"></div>
+          <div class="gridcell" style="left:180px;top:210px;width:74px;height:90px"></div>
+          <div class="gridcell" style="left:96px;top:320px;width:96px;height:66px"></div>
+          <div class="gridcell drop" style="left:210px;top:380px;width:60px;height:50px"></div>
+          <div class="node" style="left:80px;top:160px;background:#4ade80"></div>
+          <div class="node" style="left:210px;top:250px;background:#38bdf8"></div>
+          <div class="node" style="left:140px;top:360px;background:#f87171"></div>
+          <div class="node" style="left:235px;top:405px;background:#a78bfa"></div>
+        </div>
+        <div class="bsheet">
+          <div class="grip"></div>
+          <div class="btn"><span>🔌 Connect radio</span><span class="ch">Bluetooth/Serial</span></div>
+          <div class="btn"><span>📡 Report position</span><span class="ch">at node</span></div>
+          <div class="row" style="font-size:13px"><span>Filters</span><span class="km">All proven ▾</span></div>
+          <div class="switch"><span>Coverage only</span><span class="toggle"></span></div>
+          <div class="expanded">
+            <div class="seg"><div class="cell on">Status</div><div class="cell">Signal</div><div class="cell">Quality</div></div>
+            <div class="row" style="font-size:13px"><span>Map tiles</span><span class="km">Streets (dark)</span></div>
+          </div>
+          <div style="text-align:center;font-size:12px;color:var(--sel);padding:6px 0 8px">Expand all controls ▴</div>
+        </div>
+      </div>
+    </div>
+    <div class="label"><div class="tag">OPTION B</div><div class="desc">One bottom sheet. Collapsed shows Connect / Report / key toggles; tap "Expand all controls" to reveal the full existing panel below.</div></div>
+  </div>
+
+  <!-- ============ OPTION C: FAB + slim chip sheet ============ -->
+  <div>
+    <div class="phone">
+      <div class="phone-head"><span class="title">Wardriving</span><span class="badge">C·FAB+chips</span></div>
+      <div class="screen" style="background:#0f1115">
+        <div class="map">
+          <div class="pill"><span class="ok">● server ok</span><span class="mid">● WS live</span><span class="m">243 nodes</span></div>
+          <div class="gridcell" style="left:56px;top:130px;width:80px;height:60px"></div>
+          <div class="gridcell" style="left:180px;top:210px;width:74px;height:90px"></div>
+          <div class="gridcell" style="left:96px;top:320px;width:96px;height:66px"></div>
+          <div class="gridcell drop" style="left:210px;top:380px;width:60px;height:50px"></div>
+          <div class="node" style="left:80px;top:160px;background:#4ade80"></div>
+          <div class="node" style="left:210px;top:250px;background:#38bdf8"></div>
+          <div class="node" style="left:140px;top:360px;background:#f87171"></div>
+          <div class="node" style="left:235px;top:405px;background:#a78bfa"></div>
+        </div>
+        <!-- bottom: slim sheet with primary actions + chip filters -->
+        <div class="slimSheet">
+          <div class="grip" style="margin-bottom:4px"></div>
+          <div class="fab">
+            <div class="fab-row">
+              <div class="connect">🔌 Connect radio</div>
+              <div class="report">📡 Report</div>
+            </div>
+          </div>
+          <div class="chips">
+            <span class="chip">All proven ✓</span><span class="chip">Filter +</span><span class="chip">Tiles: dark</span>
+          </div>
+          <div style="text-align:center;font-size:11px;color:var(--muted)">Tap map node for details · ⇅ drag up for full settings</div>
+        </div>
+      </div>
+    </div>
+    <div class="label"><div class="tag">OPTION C</div><div class="desc">Minimal chrome. Connect + Report in a bottom action row, filter/tiles as tappable chips, full settings behind a drag-up. Most map-forward.</div></div>
+  </div>
+
+</div>
+</body>
+</html>

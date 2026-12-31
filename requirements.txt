@@ -1,0 +1,16 @@
+# Runtime requirements for the wardriving self-hosted server (loose pins).
+#
+#   quick/dev install (loose):     pip install -r requirements.txt
+#   reproducible runtime install:  pip install -r requirements.lock
+#   reproducible dev/test install: pip install -r requirements-dev.lock
+#
+# Test/lint/audit tooling lives in requirements-dev.txt; the *.lock files are
+# pip-compile output (fully pinned) and are what CI installs.
+flask>=3.0,<4
+waitress>=3.0
+websockets>=12.0
+meshtastic>=2.3
+bleak>=0.22
+# tiles.py renders the F8 coverage raster PNGs with Pillow — hard runtime
+# requirement (render() 404s without it).
+Pillow>=10.0

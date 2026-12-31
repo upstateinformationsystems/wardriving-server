@@ -1,0 +1,45 @@
+[Unit]
+Description=Wardriving web tier (P4: gunicorn read-only REST, multi-core)
+After=network-online.target wardriving.service
+Wants=wardriving.service
+# Boot-failure backoff (t_08112a7e): a worker/master crash loop retries for
+# ~2 min before systemd gives up, instead of the 5-in-10s default killing
+# the tier after a single bad boot. A single worker exit is respawned by
+# the gunicorn master alone; only a master crash reaches Restart= below.
+StartLimitBurst=10
+StartLimitIntervalSec=120
+
+[Service]
+Type=simple
+WorkingDirectory=%h/wardriving-server
+# 3 sync gunicorn workers on loopback: 3 cores of read serving.
+# Serves ONLY heavy GETs (grid/nodes/sweeps/leaderboard/geojson/tiles),
+# routed here by `tailscale serve` longest-prefix path handlers.
+# No ingest, no WS, no sweeper: the data process (wardriving.service) owns
+# the radio, all writes, and everything else. WAL lets these workers read the
+# same SQLite the data process writes; PRAGMA data_version in DB.generation()
+# keeps each worker's response cache honest (see tests/test_p4_split.py).
+# NB: invoke via `python -m gunicorn` — the .venv/bin/gunicorn launcher
+# script's shebang points at a dead absolute path (venv migrated hosts).
+# t_08112a7e tuning: --timeout 120 (was implicit 30s; grid rebuild is
+# documented 10-17s, so 30s was ~2x headroom and memory pressure tipped
+# workers into SIGKILL; 120s gives ~7-12x headroom, still bounds a dead
+# worker). --max-requests 2000 --max-requests-jitter 500: each worker
+# recycles after 1500-2500 requests so the 3 workers do not all recycle
+# at once. --worker-class sync explicit (Flask/WGSI; an async class does
+# not help a CPU-bound rebuild). --graceful-timeout 30: drain in-flight
+# requests during recycle instead of an abrupt kill.
+ExecStart=%h/wardriving-server/.venv/bin/python -m gunicorn -w 3 --worker-class sync --timeout 120 --graceful-timeout 30 --max-requests 2000 --max-requests-jitter 500 -b 127.0.0.1:8020 --access-logfile - --error-logfile - 'wardriving.app:web_app()'
+Environment=WARD_ROLE=web
+Environment=WARD_DB=%h/wardriving-server/wardriving.db
+Environment=WARD_PORT=8020
+Environment=WARD_WS_PORT=8764
+Environment=PYTHONPATH=%h/wardriving-server
+Environment=WARD_CACHE_TTL_S=2
+# WARD_SECRET is set in the LIVE unit override (~/.config/systemd/user),
+# NOT tracked here. This tier only serves reads; auth on reads is off.
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

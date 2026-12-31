@@ -1,0 +1,44 @@
+# Wardriving server DEV — systemd USER unit template (tailnet + LAN only; NOT public)
+# Install: mkdir -p ~/.config/systemd/user && cp systemd/wardriving-dev.service ~/.config/systemd/user/
+# Enable + start: systemctl --user daemon-reload && systemctl --user enable --now wardriving-dev.service
+# NOTE: WARD_SECRET is set in the LIVE unit (~/.config/systemd/user/wardriving-dev.service),
+# NOT tracked here. Serial note: the service runs as your login user; ensure that user is in
+# the `dialout` group (sudo usermod -aG dialout $USER) and re-login for it to apply.
+
+[Unit]
+Description=Wardriving server DEV (tailnet+LAN only) for Meshtastic
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/wardriving-dev
+ExecStart=%h/wardriving-dev/.venv/bin/python -m wardriving
+Environment=WARD_INGEST_MODE=serial
+Environment=WARD_INGEST_PORT=/dev/ttyACM0
+# --- Shared TCP mesh bridge (optional) -----------------------------------
+# To share ONE mesh node with another instance (DEV+PROD on one ear), run the
+# bridge as the radio's SOLE owner (compose service `mesh-bridge`, see
+# compose.yaml + docs/MESH-BRIDGE.md) and point this server at its TCP feed
+# instead of the serial device. Live wiring uses a drop-in so the base unit
+# stays serial-default:
+#   ~/.config/systemd/user/wardriving-dev.service.d/ingest-tcp.conf  ->
+#     [Service]
+#     Environment=WARD_INGEST_MODE=tcp
+#     Environment=WARD_INGEST_PORT=127.0.0.1:4403
+# Rollback = delete that drop-in, daemon-reload, restart (bridge must be
+# stopped first so the serial device is free). Details: docs/MESH-BRIDGE.md.
+Environment=WARD_DB=%h/wardriving-dev/wardriving-dev.db
+Environment=WARD_PORT=8010
+Environment=WARD_WS_PORT=8774
+# WARD_SECRET is set in the LIVE unit, NOT here
+Environment=WARD_RETENTION_HOURS=720
+Environment=WARD_PROVEN_RETENTION_HOURS=5040
+Environment=WARD_HYSTERESIS=3
+Environment=WARD_PRUNE_INTERVAL_S=600
+Environment=WARD_TRACE_SWEEP_MINS=0
+Environment=PYTHONPATH=
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

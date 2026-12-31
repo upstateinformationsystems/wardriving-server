@@ -1,0 +1,83 @@
+# Copyright (C) 2026 Upstate Information Systems, LLC (hello@upstateinformationsystems.com)
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Docker Compose deployment for the wardriving server.
+#   cp .env.example .env   # edit it; .env is gitignored
+#   docker compose up -d
+#   docker compose logs -f
+#
+# The container listens on 8000 (REST/HTTP) and 8001 (WebSocket) internally;
+# the host ports are configurable so you can run it beside other services.
+name: wardriving
+
+services:
+  wardriving:
+    build: .
+    image: wardriving:latest
+    # Overridable so sandboxed tests (deploy/test-docker.sh) can run an isolated
+    # instance beside a real deploy; the default is unchanged.
+    container_name: ${WARD_CONTAINER_NAME:-wardriving}
+    restart: unless-stopped
+    ports:
+      - "${WARD_HTTP_PORT:-8000}:8000"
+      - "${WARD_WS_HOST_PORT:-8001}:8001"
+    environment:
+      # serial | tcp | ble | sim   (sim needs no radio — good for a first run)
+      WARD_INGEST_MODE: "${WARD_INGEST_MODE:-sim}"
+      # serial device (/dev/ttyUSB0) OR tcp target (host or host:4403)
+      WARD_INGEST_PORT: "${WARD_INGEST_PORT:-/dev/ttyUSB0}"
+      WARD_PORT: "8000"
+      WARD_WS_PORT: "8001"
+      WARD_DB: "/data/wardriving.db"
+      # Set a fixed secret in production; empty => a random one per start
+      WARD_SECRET: "${WARD_SECRET:-}"
+      # Set to 1 to auto-provision the Wardriving channel across the mesh
+      WARD_AUTO_PROVISION: "${WARD_AUTO_PROVISION:-0}"
+    volumes:
+      - wardriving-data:/data
+    # --- Radio on USB — INERT while commented (no device mapped). Uncomment the
+    #     two blocks below to attach a node plugged into THIS host's USB.
+    #     DEV box: the a29a ear is /dev/ttyACM0 (the default below); override the
+    #     HOST side with WARD_SERIAL_DEVICE. It lands on /dev/ttyUSB0 inside the
+    #     container to match the default WARD_INGEST_PORT, so
+    #     WARD_INGEST_MODE=serial + uncomment is all it takes. Verify with:
+    #       docker compose exec wardriving ls -l /dev/ttyUSB0
+    # devices:
+    #   - "${WARD_SERIAL_DEVICE:-/dev/ttyACM0}:/dev/ttyUSB0"
+    # group_add:
+    #   - dialout
+    # --- Reaching a node/bridge on the HOST over TCP (e.g. MeshMonitor's
+    #     serial-bridge at 127.0.0.1:4403) — set WARD_INGEST_MODE=tcp and
+    #     WARD_INGEST_PORT=host.docker.internal:4403, then uncomment: ---
+    # extra_hosts:
+    #   - "host.docker.internal:host-gateway"
+
+  # --- Shared TCP mesh bridge (multi-client fan-out broker) ---------------
+  # skrashevich/go-meshtastic-serial2tcp: the SOLE owner of ONE USB node.
+  # It holds the single phone<->radio session (the firmware PhoneAPI is a
+  # singleton — a dumb serial relay cannot serve two consumers) and fans the
+  # stream out to any number of TCP clients, so a DEV and a PROD wardriving
+  # instance can share ONE mesh node.
+  #   Start:    docker compose --profile bridge up -d mesh-bridge
+  #   Consume:  WARD_INGEST_MODE=tcp  WARD_INGEST_PORT=127.0.0.1:4403
+  # Pinned by digest (upstream has no version tags; label says 0.3.0, rev 163a12a).
+  # Full topology, failover matrix and the prod switchover procedure:
+  # docs/MESH-BRIDGE.md
+  mesh-bridge:
+    image: ghcr.io/skrashevich/go-meshtastic-serial2tcp@sha256:fa9ece61f742ca4c9d0cc7e0b3c43eb2bccad87cfd17d673187f64fdd972dc50
+    container_name: ${WARD_BRIDGE_CONTAINER_NAME:-mesh-bridge-dev}
+    profiles: ["bridge"]
+    restart: unless-stopped
+    ports:
+      # Loopback only — this bridge is not for the public internet.
+      - "127.0.0.1:${WARD_BRIDGE_TCP_PORT:-4403}:4403"
+    environment:
+      SERIAL_DEVICE: "${WARD_BRIDGE_SERIAL_DEVICE:-/dev/ttyACM1}"
+      BAUD_RATE: "${WARD_BRIDGE_BAUD:-115200}"
+      TCP_PORT: "4403"
+      WEB_UI: "false"
+    devices:
+      - "${WARD_BRIDGE_SERIAL_DEVICE:-/dev/ttyACM1}:${WARD_BRIDGE_SERIAL_DEVICE:-/dev/ttyACM1}"
+
+volumes:
+  wardriving-data:

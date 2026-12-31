@@ -1,0 +1,438 @@
+<!doctype html>
+<!-- Copyright (C) 2026 Upstate Information Systems, LLC (hello@upstateinformationsystems.com)
+     GPL-3.0-or-later. SPDX-License-Identifier: GPL-3.0-or-later
+     Route planner web app: origin (+ current location), target, budget %,
+     deterministic cell-collection loop optimizer with map preview and a
+     Google Maps loop hand-off. All assets same-origin (vendored MapLibre);
+     works at "/" mount and behind a reverse-proxy prefix. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Route Planner — wardriving cell collection</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --ink: #16202b; --muted: #5b6b7b;
+    --line: #dde4ec; --accent: #0f766e; --accent-ink: #ffffff;
+    --chip: #eef2f6; --ok: #15803d; --ok-bg: #dcfce7; --bad: #b91c1c; --bad-bg: #fee2e2;
+    --cell: #0891b2; --route: #e11d48;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1420; --card: #14202e; --ink: #e8eef5; --muted: #93a4b6;
+      --line: #24344a; --accent: #2dd4bf; --accent-ink: #062a26;
+      --chip: #1b2a3d; --ok: #4ade80; --ok-bg: #14351f; --bad: #f87171; --bad-bg: #3b1414;
+      --cell: #22d3ee; --route: #fb7185;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 20px 16px 60px; }
+  h1 { font-size: 22px; margin: 6px 0 2px; }
+  .sub { color: var(--muted); margin: 0 0 18px; font-size: 13.5px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+          padding: 16px; margin-bottom: 14px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .field { flex: 1 1 260px; display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 12px; font-weight: 600; color: var(--muted);
+                 text-transform: uppercase; letter-spacing: .04em; }
+  input[type=text] { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px;
+                     background: var(--bg); color: var(--ink); font-size: 15px; width: 100%; }
+  input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button { padding: 10px 14px; border-radius: 8px; border: 1px solid var(--line);
+           background: var(--chip); color: var(--ink); font-size: 14px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button:disabled { opacity: .55; cursor: default; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent);
+                   font-weight: 700; }
+  .budget-box { flex: 0 0 220px; display: flex; flex-direction: column; gap: 4px; }
+  .budget-box label { font-size: 12px; font-weight: 600; color: var(--muted);
+                      text-transform: uppercase; letter-spacing: .04em; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .budget-val { font-variant-numeric: tabular-nums; font-weight: 700; }
+  #status { min-height: 22px; margin: 4px 2px 0; font-size: 13.5px; color: var(--muted); }
+  #status.err { color: var(--bad); }
+  .spin { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--muted);
+          border-top-color: transparent; border-radius: 50%; margin-right: 6px;
+          animation: sp 0.9s linear infinite; vertical-align: -2px; }
+  @keyframes sp { to { transform: rotate(360deg); } }
+  #result { display: none; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px;
+          padding: 6px 12px; font-size: 13.5px; }
+  .chip b { font-size: 15px; }
+  .chip.verdict-ok { background: var(--ok-bg); color: var(--ok); border-color: var(--ok); font-weight: 700; }
+  .chip.verdict-bad { background: var(--bad-bg); color: var(--bad); border-color: var(--bad); font-weight: 700; }
+  #map { height: 440px; border-radius: 10px; border: 1px solid var(--line); margin-bottom: 12px; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted);
+            margin: -6px 0 12px; }
+  .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px;
+        margin-right: 5px; vertical-align: -2px; }
+  a.big-btn { display: inline-block; background: var(--accent); color: var(--accent-ink);
+              text-decoration: none; font-weight: 700; padding: 12px 18px; border-radius: 10px;
+              font-size: 15.5px; }
+  a.big-btn:hover { filter: brightness(1.08); }
+  .open-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 2px; }
+  .open-label { font-weight: 600; }
+  .cols { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 14px; }
+  .col { flex: 1 1 280px; min-width: 0; }
+  .col h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em;
+            color: var(--muted); margin: 0 0 6px; }
+  .col ul { margin: 0; padding-left: 18px; }
+  .col li { margin: 2px 0; }
+  .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px;
+          color: var(--muted); word-break: break-all; }
+  .meta { margin-top: 14px; font-size: 12px; color: var(--muted); }
+  .maplibregl-popup-content { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Route Planner</h1>
+  <p class="sub">Plan a driving loop that surveys the most <b>uncollected</b> map cells on the
+  wardriving server, within a budget over the ideal round trip. Deterministic optimizer —
+  same inputs + same collected map ⇒ same route.</p>
+
+  <form class="card" id="plan-form" autocomplete="off">
+    <div class="row">
+      <div class="field">
+        <label for="origin">Starting location</label>
+        <input type="text" id="origin" name="origin"
+               placeholder="Address, or lat,lon — e.g. 65 Pearl St, Buffalo, NY">
+      </div>
+      <button type="button" id="geo-btn" title="Fill the starting location with your current position">📍 Use my location</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <div class="field">
+        <label for="destination">Target location</label>
+        <input type="text" id="destination" name="destination"
+               placeholder="Where you're headed — e.g. 1020 Humboldt Pkwy, Buffalo, NY">
+      </div>
+      <div class="budget-box">
+        <label for="budget">Allowed over ideal: <span class="budget-val" id="budget-val">+10%</span></label>
+        <input type="range" id="budget" name="budget" min="0" max="50" step="1" value="10">
+      </div>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <button type="submit" class="primary" id="plan-btn">Plan route</button>
+      <span class="sub" style="margin:0">Loop: start → target → back. Cells to survey are drawn on the map.</span>
+    </div>
+    <div id="status" role="status"></div>
+  </form>
+
+  <div class="card" id="result">
+    <div class="chips" id="chips"></div>
+    <div id="map"></div>
+    <div class="legend">
+      <span><span class="sw" style="background:var(--route)"></span>planned route</span>
+      <span><span class="sw" style="background:var(--cell);opacity:.55;border:1px solid var(--cell)"></span>cells to survey (new)</span>
+      <span><span class="sw" style="background:#f59e0b;border-radius:50%"></span>waypoints</span>
+      <span><span class="sw" style="background:#22c55e;border-radius:50%"></span>start / finish</span>
+      <span><span class="sw" style="background:#3b82f6;border-radius:50%"></span>target</span>
+    </div>
+    <div class="open-row">
+      <span class="open-label">Open Route in:</span>
+      <a class="big-btn" id="maps-link" href="#" target="_blank" rel="noopener">Google Maps</a>
+      <a class="big-btn" id="apple-maps-link" href="#" target="_blank" rel="noopener" style="display:none">Apple Maps</a>
+    </div>
+    <div class="cols">
+      <div class="col">
+        <h3>Major roads</h3>
+        <ul id="roads"></ul>
+      </div>
+      <div class="col">
+        <h3>Waypoints (lat, lon)</h3>
+        <ul id="waypoints"></ul>
+      </div>
+    </div>
+    <div class="meta" id="meta"></div>
+  </div>
+</div>
+
+<script>
+"use strict";
+// Mount-prefix aware: page at /plan/ (direct) or /<prefix>/plan/ (reverse proxy).
+const _m = location.pathname.match(/^(.*)\/plan\/?$/);
+const _prefix = _m ? _m[1] : "";
+const api = (path) => _prefix + path;
+
+const $ = (id) => document.getElementById(id);
+const form = $("plan-form"), originInput = $("origin"), destInput = $("destination"),
+      budgetInput = $("budget"), budgetVal = $("budget-val"), planBtn = $("plan-btn"),
+      geoBtn = $("geo-btn"), statusEl = $("status"), resultEl = $("result");
+
+// ── remember last inputs (own namespace, never touches client-app keys) ──
+const LS_KEY = "***";
+function saveState() {
+  try { localStorage.setItem(LS_KEY, JSON.stringify({
+    origin: originInput.value, destination: destInput.value, budget: budgetInput.value })); }
+  catch (e) { /* private mode etc. */ }
+}
+function loadState() {
+  try {
+    const s = JSON.parse(localStorage.getItem(LS_KEY) || "{}");
+    if (s.origin) originInput.value = s.origin;
+    if (s.destination) destInput.value = s.destination;
+    if (s.budget) budgetInput.value = s.budget;
+  } catch (e) { /* ignore */ }
+  syncBudget();
+}
+function syncBudget() { budgetVal.textContent = "+" + budgetInput.value + "%"; }
+budgetInput.addEventListener("input", () => { syncBudget(); saveState(); });
+originInput.addEventListener("change", saveState);
+destInput.addEventListener("change", saveState);
+
+function setStatus(msg, isErr, spinning) {
+  statusEl.className = isErr ? "err" : "";
+  statusEl.innerHTML = (spinning ? '<span class="spin"></span>' : "") + msg;
+}
+
+// ── current location (geolocation; needs a secure context) ──
+geoBtn.addEventListener("click", () => {
+  if (!navigator.geolocation) { setStatus("Geolocation is not available in this browser.", true); return; }
+  geoBtn.disabled = true; geoBtn.textContent = "Locating…";
+  navigator.geolocation.getCurrentPosition(
+    (p) => {
+      originInput.value = p.coords.latitude.toFixed(6) + "," + p.coords.longitude.toFixed(6);
+      saveState();
+      geoBtn.disabled = false; geoBtn.textContent = "📍 Use my location";
+      setStatus("Current location filled in — add your target and press Plan route.");
+    },
+    (e) => {
+      geoBtn.disabled = false; geoBtn.textContent = "📍 Use my location";
+      const why = e.code === 1 ? "permission denied" : (e.message || "unavailable");
+      setStatus("Location failed: " + why +
+        (window.isSecureContext ? "" : " — geolocation needs HTTPS (or localhost)."), true);
+    },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
+});
+
+// ── plan submission + job polling ──
+let pollTimer = null, pollStart = 0;
+form.addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const origin = originInput.value.trim(), destination = destInput.value.trim();
+  if (!origin || !destination) {
+    setStatus("Enter both a starting location and a target location.", true); return;
+  }
+  planBtn.disabled = true; resultEl.style.display = "none";
+  setStatus("Queuing plan…", false, true);
+  try {
+    const r = await fetch(api("/api/route/plan"), {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ origin, destination, budget_pct: Number(budgetInput.value) }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.job_id) {
+      setStatus("Error: " + (j.message || j.error || ("HTTP " + r.status)), true);
+      planBtn.disabled = false; return;
+    }
+    pollStart = Date.now();
+    setStatus(j.deduped ? "Same plan already running — following it…" : "Plan queued…", false, true);
+    poll(j.job_id);
+  } catch (e) {
+    setStatus("Server unreachable: " + e, true);
+    planBtn.disabled = false;
+  }
+});
+
+function poll(jobId) {
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(async () => {
+    if (Date.now() - pollStart > 15 * 60 * 1000) {
+      setStatus("Plan timed out waiting for the server — it may still finish; try again.", true);
+      planBtn.disabled = false; return;
+    }
+    try {
+      const r = await fetch(api("/api/route/plan/" + encodeURIComponent(jobId)));
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { setStatus("Status error: " + (j.error || ("HTTP " + r.status)), true);
+                   planBtn.disabled = false; return; }
+      if (j.state === "queued") { setStatus("Queued…", false, true); poll(jobId); }
+      else if (j.state === "running") {
+        setStatus((j.progress ? "Planning — " + esc(j.progress) : "Planning…") +
+                  " (OSRM-cached routes are fast; cold searches take a few minutes)", false, true);
+        poll(jobId);
+      }
+      else if (j.state === "done") { render(j.result, j.id); setStatus(""); planBtn.disabled = false; }
+      else if (j.state === "error") { setStatus("Plan failed: " + esc(j.error || "unknown error"), true);
+                                       planBtn.disabled = false; }
+      else { setStatus("Unexpected job state: " + esc(j.state), true); planBtn.disabled = false; }
+    } catch (e) {
+      setStatus("Lost contact with the server: " + e, true);
+      planBtn.disabled = false;
+    }
+  }, 1200);
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+// ── result rendering ──
+function render(res, jobId) {
+  if (!res) { setStatus("Server returned an empty result.", true); return; }
+  resultEl.style.display = "block";
+
+  const chips = [];
+  chips.push(`<span class="chip"><b>${res.miles}</b> mi</span>`);
+  chips.push(`<span class="chip"><b>${res.pct_of_ideal}%</b> of ideal (${res.ideal_mi} mi) · budget ${res.budget_mi} mi (+${res.budget_pct}%)</span>`);
+  chips.push(res.within_budget
+    ? `<span class="chip verdict-ok">✓ WITHIN BUDGET</span>`
+    : `<span class="chip verdict-bad">✗ OVER BUDGET</span>`);
+  chips.push(`<span class="chip">🎯 <b>${res.new_cells}</b> new cells to survey</span>`);
+  chips.push(`<span class="chip">${res.cells_touched} cells touched</span>`);
+  chips.push(`<span class="chip">${res.collected_cells} collected server-wide</span>`);
+  $("chips").innerHTML = chips.join("");
+
+  $("maps-link").href = res.google_maps_url;
+  // Apple Maps link: only when present (pre-change cached results lack it).
+  const appleLink = $("apple-maps-link");
+  if (res.apple_maps_url) {
+    appleLink.href = res.apple_maps_url;
+    appleLink.style.display = "inline-block";
+  } else {
+    appleLink.style.display = "none";
+  }
+
+  $("roads").innerHTML = (res.roads && res.roads.length)
+    ? res.roads.map((r) => `<li>${esc(r.name)} — ${r.miles} mi</li>`).join("")
+    : "<li class='mono'>(none returned)</li>";
+  $("waypoints").innerHTML = (res.waypoints_latlon && res.waypoints_latlon.length)
+    ? res.waypoints_latlon.map((p) => `<li class="mono">${p[0].toFixed(6)}, ${p[1].toFixed(6)}</li>`).join("")
+    : "<li class='mono'>(direct route — no detour waypoints)</li>";
+  $("meta").innerHTML =
+    `job ${esc(jobId || "")} · generated ${esc(res.generated_utc || "")}` +
+    (res.cached ? " · <b>result cache hit</b> (identical inputs + collected map)" : "") +
+    ` · router calls ${res.router_calls} (cache hits ${res.router_cache_hits})` +
+    ` · search ${esc(JSON.stringify(res.search || {}))}`;
+
+  drawMap(res);
+  resultEl.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+// ── map (vendored MapLibre, injected with the mount prefix; no external JS) ──
+let map = null, mapReady = null, mapTheme = null;
+const TILES = {
+  light: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}"],
+  dark: ["https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"],
+};
+const ATTR = { light: "© Esri · TomTom · © OpenStreetMap contributors",
+               dark: "© Esri · © OpenStreetMap contributors" };
+function isDark() { return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches; }
+function styleFor(theme) {
+  return { version: 8,
+    sources: { base: { type: "raster", tiles: TILES[theme], tileSize: 256, attribution: ATTR[theme] } },
+    layers: [{ id: "base", type: "raster", source: "base" }] };
+}
+function loadMaplibre() {
+  if (mapReady) return mapReady;
+  mapReady = new Promise((resolve, reject) => {
+    const css = document.createElement("link");
+    css.rel = "stylesheet";
+    css.href = api("/static/vendor/maplibre-gl-3.6.2/maplibre-gl.css");
+    document.head.appendChild(css);
+    const s = document.createElement("script");
+    s.src = api("/static/vendor/maplibre-gl-3.6.2/maplibre-gl.js");
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error("maplibre failed to load from " + s.src));
+    document.head.appendChild(s);
+  });
+  return mapReady;
+}
+
+async function drawMap(res) {
+  try { await loadMaplibre(); }
+  catch (e) { $("map").innerHTML = "<p class='mono' style='padding:12px'>" + esc(e.message) + "</p>"; return; }
+  const theme = isDark() ? "dark" : "light";
+  if (!map) {
+    mapTheme = theme;
+    map = new maplibregl.Map({ container: "map", style: styleFor(theme), center: [-78.7, 43.0], zoom: 11 });
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
+    map.on("load", () => { wireInteractions(); applyPlanData(res); });
+  } else {
+    // Only replace the style when the theme actually changed — setStyle wipes
+    // sources+layers, and MapLibre 3.6.2 applies an object style synchronously
+    // WITHOUT firing style.load on setStyle (verified against the vendored
+    // upstream bundle, sha256-identical). So: skip setStyle when the theme is
+    // unchanged, and otherwise wait for isStyleLoaded() instead of the event.
+    if (theme !== mapTheme) { mapTheme = theme; map.setStyle(styleFor(theme)); }
+    let tries = 0;
+    const applyWhenReady = () => {
+      if (map.isStyleLoaded() || ++tries > 120) applyPlanData(res);
+      else requestAnimationFrame(applyWhenReady);
+    };
+    applyWhenReady();
+  }
+}
+function getCssVar(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888";
+}
+function wireInteractions() {
+  map.on("click", (e) => {
+    const fs = map.queryRenderedFeatures(e.point, { layers: ["cells", "route", "wp", "origin", "dest"] });
+    if (!fs.length) return;
+    const p = fs[0].properties;
+    let html = "";
+    if (p.kind === "new_cell") html = `Target cell to survey<br>(${p.cell[0]}, ${p.cell[1]})`;
+    else if (p.kind === "route") html = "Planned route";
+    else if (p.kind === "waypoint") html = `Waypoint ${p.index + 1}`;
+    else if (p.kind === "origin") html = "Start / finish (home)";
+    else if (p.kind === "destination") html = "Target location";
+    new maplibregl.Popup({ closeButton: true, maxWidth: 260 })
+      .setLngLat(e.lngLat).setHTML(html).addTo(map);
+  });
+  ["cells", "route", "wp", "origin", "dest"].forEach((id) => {
+    map.on("mouseenter", id, () => { map.getCanvas().style.cursor = "pointer"; });
+    map.on("mouseleave", id, () => { map.getCanvas().style.cursor = ""; });
+  });
+}
+function applyPlanData(res) {
+  // Idempotent: safe on first load and after setStyle (which wipes layers).
+  if (!map.getSource("plan")) map.addSource("plan", { type: "geojson", data: res.geojson });
+  else map.getSource("plan").setData(res.geojson);
+  const ensure = (id, spec) => { if (!map.getLayer(id)) map.addLayer(spec); };
+  ensure("cells", { id: "cells", type: "fill", source: "plan",
+    filter: ["==", ["get", "kind"], "new_cell"],
+    paint: { "fill-color": getCssVar("--cell"), "fill-opacity": 0.30 } });
+  ensure("cells-line", { id: "cells-line", type: "line", source: "plan",
+    filter: ["==", ["get", "kind"], "new_cell"],
+    paint: { "line-color": getCssVar("--cell"), "line-width": 1 } });
+  ensure("route", { id: "route", type: "line", source: "plan",
+    filter: ["==", ["get", "kind"], "route"],
+    paint: { "line-color": getCssVar("--route"), "line-width": 3.5, "line-opacity": 0.9 } });
+  ensure("wp", { id: "wp", type: "circle", source: "plan",
+    filter: ["==", ["get", "kind"], "waypoint"],
+    paint: { "circle-radius": 6, "circle-color": "#f59e0b",
+             "circle-stroke-color": "#fff", "circle-stroke-width": 2 } });
+  ensure("origin", { id: "origin", type: "circle", source: "plan",
+    filter: ["==", ["get", "kind"], "origin"],
+    paint: { "circle-radius": 8, "circle-color": "#22c55e",
+             "circle-stroke-color": "#fff", "circle-stroke-width": 2 } });
+  ensure("dest", { id: "dest", type: "circle", source: "plan",
+    filter: ["==", ["get", "kind"], "destination"],
+    paint: { "circle-radius": 8, "circle-color": "#3b82f6",
+             "circle-stroke-color": "#fff", "circle-stroke-width": 2 } });
+  fitTo(res);
+}
+function fitTo(res) {
+  let minx = 180, maxx = -180, miny = 90, maxy = -90, any = false;
+  const walk = (coords) => {
+    if (typeof coords[0] === "number") {
+      any = true;
+      minx = Math.min(minx, coords[0]); maxx = Math.max(maxx, coords[0]);
+      miny = Math.min(miny, coords[1]); maxy = Math.max(maxy, coords[1]);
+    } else coords.forEach(walk);
+  };
+  (res.geojson.features || []).forEach((f) => {
+    if (f.geometry && f.geometry.type !== "Point") walk(f.geometry.coordinates);
+  });
+  if (!any) return;
+  map.fitBounds([[minx, miny], [maxx, maxy]], { padding: 60, duration: 600 });
+}
+
+loadState();
+</script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "name": "wardriving-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Playwright E2E suite for the wardriving client (requires the running service)",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "dependencies": {
+    "@playwright/test": "^1.62.1"
+  }
+}

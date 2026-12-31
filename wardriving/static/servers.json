@@ -1,0 +1,17 @@
+{
+  "updated": "2026-12-30",
+  "comment": "Wardriving regional server directory. Regions are identified by IATA airport code (nearest-major-airport convention, one server per code). This file is the merge artifact: regional operators send a PR adding their entry; first-merged PR wins an IATA collision, disputes settle in the issue tracker. Clients fetch it via GET /api/servers on any regional server (bootstrap) and ship a bundled snapshot for offline first-run.",
+  "servers": [
+    {
+      "iata": "BUF",
+      "name": "Buffalo, NY",
+      "country": "US",
+      "url": "https://agent.tail9b7a54.ts.net",
+      "lat": 42.886,
+      "lon": -78.878,
+      "radius_km": 60,
+      "registration": "open",
+      "note": "founding region"
+    }
+  ]
+}

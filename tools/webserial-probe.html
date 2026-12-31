@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<!--
+  Copyright (C) 2026 Upstate Information Systems, LLC (hello@upstateinformationsystems.com)
+  GPL-3.0-or-later. SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Web Serial &harr; Meshtastic probe</title>
+<style>
+  body { font-family: monospace; margin: 20px; background:#0f1115; color:#d7dae0; }
+  button { padding: 10px 16px; font-size: 15px; margin: 6px; cursor: pointer; }
+  #log { white-space: pre-wrap; margin-top: 16px; font-size: 13px; line-height: 1.4; border-top:1px solid #333; padding-top:10px; }
+  .ok { color:#4ade80 } .err { color:#f87171 } .info { color:#8b93a1 } .node{ color:#38bdf8 }
+</style>
+</head>
+<body>
+<h2>Web Serial &harr; Meshtastic probe</h2>
+<p>Opens a serial node, sends framed want_config, decodes FromRadio &mdash; mirroring client.meshtastic.org's pipeThrough approach.</p>
+<button id="go">Connect + Read</button>
+<button id="clear">Clear log</button>
+<div id="log"></div>
+
+<script>
+const $log = document.getElementById('log');
+function L(msg, cls='info') {
+  const d = document.createElement('div');
+  d.className = cls;
+  d.textContent = `[${new Date().toISOString().slice(11,19)}] ${msg}`;
+  $log.appendChild(d);
+  window.scrollTo(0, document.body.scrollHeight);
+}
+
+const MAGIC_A = 0x94, MAGIC_B = 0xc3;
+const PORTNUM = { POSITION_APP:3, NODEINFO_APP:4 };
+
+class Pr {
+  constructor(b){ this.b=b; this.p=0; }
+  varint(){ let r=0,s=0; for(let i=0;i<10;i++){ const x=this.b[this.p++]; if(s<32) r|=(x&0x7f)<<s; if(!(x&0x80)) break; s+=7; } return r>>>0; }
+  tag(){ if(this.p>=this.b.length) return null; const t=this.varint(); return { f:t>>>3, w:t&7 }; }
+  skip(w){ if(w===0)this.varint(); else if(w===2){const l=this.varint();this.p+=l;} else if(w===5)this.p+=4; else if(w===1)this.p+=8; }
+  bytes(){ const l=this.varint(); const s=this.p; this.p+=l; return this.b.subarray(s,s+l); }
+  fixed32(){ const dv=new DataView(this.b.buffer,this.b.byteOffset+this.p,4); this.p+=4; return dv.getUint32(0,true); }
+}
+
+function decodeFromRadio(b){
+  const r=new Pr(b); let id=null,packetBytes=null,myInfoBytes=null,nodeInfoBytes=null;
+  while(true){ const t=r.tag(); if(!t)break; if(t.f===1&&t.w===0)id=r.varint(); else if(t.f===2&&t.w===2)packetBytes=r.bytes(); else if(t.f===3&&t.w===2)myInfoBytes=r.bytes(); else if(t.f===4&&t.w===2)nodeInfoBytes=r.bytes(); else r.skip(t.w); }
+  return { id, packetBytes, myInfoBytes, nodeInfoBytes };
+}
+function decodeMyNodeNum(b){ const r=new Pr(b); while(true){ const t=r.tag(); if(!t)return null; if(t.f===1&&t.w===0)return r.varint(); r.skip(t.w); } }
+function decodeNodeInfo(b){ const r=new Pr(b); let num=null,pos=null,userBytes=null; while(true){ const t=r.tag(); if(!t)break; if(t.f===1&&t.w===0)num=r.varint(); else if(t.f===2&&t.w===2)userBytes=r.bytes(); else if(t.f===3&&t.w===2)pos=r.bytes(); else r.skip(t.w); } return {num,pos,userBytes}; }
+function decodeMeshPacket(b){ const r=new Pr(b); let from=null,ptn=null; while(true){ const t=r.tag(); if(!t)break; if(t.f===1&&t.w===5)from=r.fixed32(); else if(t.f===4&&t.w===2){const d=r.bytes(); ptn=decodeData(d);} else r.skip(t.w); } return { from, ptn }; }
+function decodeData(b){ const r=new Pr(b); let portnum=null,payload=null; while(true){ const t=r.tag(); if(!t)break; if(t.f===1&&t.w===0)portnum=r.varint(); else if(t.f===2&&t.w===2)payload=r.bytes(); else r.skip(t.w); } return {portnum,payload}; }
+function hex(b){ return [...b].map(x=>x.toString(16).padStart(2,'0')).join(''); }
+
+function fromDeviceStream(onPacket){
+  let buf=new Uint8Array([]);
+  return new TransformStream({
+    transform(chunk, controller){
+      buf = new Uint8Array([...buf, ...chunk]);
+      let exhausted=false;
+      while(buf.length>0 && !exhausted){
+        const idx=buf.indexOf(MAGIC_A);
+        if(idx===-1){ buf=new Uint8Array([]); break; }
+        if(buf[idx+1]===MAGIC_B){
+          const msb=buf[2], lsb=buf[3];
+          if(msb!==undefined && lsb!==undefined && buf.length>=4+((msb<<8)|lsb)){
+            const packet=buf.subarray(4,4+((msb<<8)|lsb));
+            buf=buf.subarray(4+((msb<<8)|lsb));
+            controller.enqueue(packet);
+            onPacket(packet);
+          } else { exhausted=true; }
+        } else {
+          buf=buf.subarray(idx+1);
+          if(buf.length===0)break;
+        }
+      }
+    }
+  });
+}
+
+function encodeWantConfig(id){
+  const b=[0x18]; let v=id>>>0;
+  while(v>=0x80){ b.push((v&0x7f)|0x80); v=Math.floor(v/0x80); }
+  b.push(v); return new Uint8Array(b);
+}
+
+let framesSeen=0, myNodeNum=null;
+function handleFrame(packet){
+  framesSeen++;
+  const fr=decodeFromRadio(packet);
+  if(fr.myInfoBytes){
+    const mn=decodeMyNodeNum(fr.myInfoBytes);
+    L(`FromRadio.my_info: my_node_num = ${mn} (0x${(mn>>>0).toString(16)})`, mn?'node':'ok');
+    if(mn) myNodeNum=mn;
+  }
+  if(fr.nodeInfoBytes){
+    const ni=decodeNodeInfo(fr.nodeInfoBytes);
+    L(`FromRadio.node_info: num=${ni.num} (0x${(ni.num>>>0).toString(16)})`, 'node');
+  }
+  if(fr.packetBytes){
+    const mp=decodeMeshPacket(fr.packetBytes);
+    const ptn=mp.ptn ? mp.ptn.portnum : '?';
+    const from=mp.from===null?'?':`0x${(mp.from>>>0).toString(16)}`;
+    L(`FromRadio.packet: from=${from} portnum=${ptn}`, ptn===PORTNUM.POSITION_APP?'node':'info');
+  }
+  L(`  [total ${framesSeen} frames; my_node_num=${myNodeNum===null?'none (beef)':'0x'+(myNodeNum>>>0).toString(16)}]`, 'ok');
+}
+
+async function connectAndRead(){
+  $log.textContent='';
+  framesSeen=0; myNodeNum=null;
+  try {
+    if(!('serial' in navigator)){ L('navigator.serial NOT available (need secure context / supported browser)', 'err'); return; }
+    L('requestPort()&hellip;');
+    const port = await navigator.serial.requestPort();
+    L('opening { baudRate:115200 }&hellip;');
+    await port.open({ baudRate: 115200 });
+    L('port open OK. Wiring pipeThrough(fromDeviceStream).', 'ok');
+
+    const transformed = port.readable.pipeThrough(fromDeviceStream(handleFrame));
+
+    const writer = port.writable.getWriter();
+    const wc = encodeWantConfig((Math.floor(Math.random()*0xffffffff))>>>0);
+    const framed = new Uint8Array(4+wc.length);
+    framed[0]=MAGIC_A; framed[1]=MAGIC_B; framed[2]=(wc.length>>8)&0xff; framed[3]=wc.length&0xff;
+    framed.set(wc,4);
+    L(`sending framed want_config: ${hex(framed)}`, 'ok');
+    await writer.write(framed);
+    L('want_config written. waiting for FromRadio frames&hellip;', 'ok');
+
+    const reader = transformed.getReader();
+    try {
+      for(;;){
+        const { value, done } = await reader.read();
+        if(done){ L('stream done', 'info'); break; }
+        if(value && value.length) handleFrame(value);
+      }
+    } catch(e){ L(`read error: ${e.message}`, 'err'); }
+    finally { try{ reader.releaseLock(); }catch(_e){} ; try{ await port.close(); }catch(_e){} }
+
+    await new Promise(r=>setTimeout(r, 3000));
+  } catch(e){
+    L(`EXCEPTION: ${e && e.message || e}`, 'err');
+  }
+}
+
+document.getElementById('go').onclick = connectAndRead;
+document.getElementById('clear').onclick = ()=>{ $log.textContent=''; };
+</script>
+</body>
+</html>

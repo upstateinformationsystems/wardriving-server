@@ -1,0 +1,31 @@
+# Wardriving HTTPS reverse-proxy — systemd USER unit
+#
+# Serves the Wardriving client over TLS (needed for Web Bluetooth, which only
+# runs in a secure context) on the host's Tailscale interface so the A16 reaches
+# it via the mesh. Forwards to the plain-HTTP wardriving server on 127.0.0.1:8000.
+#
+# Install:
+#   mkdir -p ~/.config/systemd/user
+#   cp systemd/wardriving-https-proxy.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now wardriving-https-proxy.service
+#
+# Certs live next to the script (proxy-cert.pem / proxy-key.pem); the key is
+# already gitignored (secret). No secrets in this file.
+
+[Unit]
+Description=Wardriving HTTPS reverse-proxy (Web Bluetooth secure context)
+After=wardriving.service network-online.target
+Wants=wardriving.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/wardriving-server/tools/https-proxy
+ExecStart=/usr/bin/python3 https_proxy.py --listen 100.109.10.55 --port 8444 --target 127.0.0.1:8000 --cert proxy-cert.pem --key proxy-key.pem
+Restart=on-failure
+RestartSec=3
+# isolate from any parent PYTHONPATH leak
+Environment=PYTHONPATH=
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<!--
+  Copyright (C) 2026 Upstate Information Systems, LLC (hello@upstateinformationsystems.com)
+  GPL-3.0-or-later. SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0f1115">
+<meta name="description" content="Wardriving — self-hosted, honest coverage mapping for Meshtastic LoRa meshes. See current RF coverage and learn how it works.">
+<title>Wardriving — coverage mapping for Meshtastic meshes</title>
+<link rel="stylesheet" href="/static/vendor/maplibre-gl-3.6.2/maplibre-gl.css">
+<script src="/static/vendor/maplibre-gl-3.6.2/maplibre-gl.js"></script>
+<style>
+  :root, html[data-theme="dark"] { color-scheme: dark; --bg:#0f1115; --panel:#14171d; --line:#262a33;
+    --text:#d7dae0; --muted:#8b93a1; --alt:#1d2129; --hcolor:#94a3b8; --accent:#4ade80; }
+  html[data-theme="light"] { color-scheme: light; --bg:#f5f6f8; --panel:#ffffff; --line:#d7dbe2;
+    --text:#1c2129; --muted:#6b7280; --alt:#eef1f5; --hcolor:#64748b; --accent:#16a34a; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+         background:var(--bg); color:var(--text); line-height:1.55; }
+  a { color:var(--accent); }
+  header { padding:14px 20px; border-bottom:1px solid var(--line); display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; }
+  header .sub { font-size:12px; color:var(--muted); }
+  header .topright { margin-left:auto; display:flex; align-items:center; gap:10px; font-size:12px; color:var(--muted); }
+  .btn { background:transparent; border:1px solid var(--line); color:var(--muted); font-family:inherit;
+         font-size:12px; border-radius:5px; padding:4px 10px; cursor:pointer; text-decoration:none; }
+  .btn:hover { color:var(--text); border-color:var(--hcolor); }
+  .btn.primary { border-color:var(--accent); color:var(--accent); }
+
+  .hero { padding:40px 20px 24px; max-width:980px; margin:0 auto; }
+  .hero h2 { font-size:26px; margin:0 0 8px; }
+  .hero p { color:var(--muted); max-width:760px; margin:6px 0; }
+  .hero .statrow { display:flex; gap:28px; flex-wrap:wrap; margin-top:18px; }
+  .hero .stat { min-width:110px; }
+  .hero .stat b { font-size:22px; display:block; color:var(--text); }
+  .hero .stat span { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; }
+
+  .cmdbar { display:flex; gap:10px; flex-wrap:wrap; margin-top:18px; }
+
+  main { max-width:980px; margin:0 auto; padding:0 20px 40px; }
+  section { margin-top:34px; }
+  section h3 { font-size:15px; margin:0 0 12px; color:var(--hcolor); }
+
+  #map { width:100%; height:460px; border:1px solid var(--line); border-radius:8px; }
+  .maplibregl-popup-content { font-family:ui-monospace,Menlo,Consolas,monospace; }
+
+  .legend { display:flex; gap:14px; flex-wrap:wrap; font-size:12px; color:var(--muted); margin-top:10px; }
+  .legend .swatch { width:12px; height:12px; border-radius:3px; display:inline-block; margin-right:5px; vertical-align:-1px; }
+
+  .cols { display:grid; grid-template-columns:1fr 1fr; gap:22px; }
+  @media (max-width:720px){ .cols{grid-template-columns:1fr;} }
+  article { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:14px 16px; }
+  article h4 { font-size:13px; margin:0 0 6px; color:var(--hcolor); }
+  article p { font-size:13px; color:var(--muted); margin:6px 0; }
+  article code { background:var(--alt); padding:1px 4px; border-radius:3px; font-size:12px; }
+
+  footer { border-top:1px solid var(--line); padding:16px 20px; font-size:12px; color:var(--muted); text-align:center; }
+  .live-badge { display:inline-block; background:rgba(74,222,128,.12); color:var(--accent);
+                border:1px solid rgba(74,222,128,.35); border-radius:10px; padding:1px 8px; font-size:11px; }
+  #maphint { font-size:12px; color:var(--muted); margin-top:8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🧭 Wardriving</h1>
+  <span class="sub">honest coverage mapping for Meshtastic meshes</span>
+  <span class="topright">
+    <span id="liveBadge" class="live-badge">connecting…</span>
+    <a class="btn primary" href="/client/">Open live map</a>
+    <a class="btn" href="/status/">Live feed</a>
+  </span>
+</header>
+
+<div class="hero">
+  <h2>See what the mesh can actually reach.</h2>
+  <p><b>Wardriving</b> is a self-hosted, web-first tool that maps <b>measured RF coverage</b>
+     for your Meshtastic LoRa mesh. A passive "ear" node ingests RF position traffic, wardriver
+     and recon phones report hearings over the internet, and a live map turns those records
+     into coverage cells — no MQTT dependency, no simulation, no guessing.</p>
+  <div class="statrow">
+    <div class="stat"><b id="stGrid">—</b><span>coverage cells</span></div>
+    <div class="stat"><b id="stObs">—</b><span>observations</span></div>
+    <div class="stat"><b id="stNodes">—</b><span>mesh nodes</span></div>
+    <div class="stat"><b id="stFresh">—</b><span>last report</span></div>
+  </div>
+  <div class="cmdbar">
+    <a class="btn primary" href="/client/">Tune into the live map</a>
+    <a class="btn" href="/map/grid.geojson" target="_blank">Coverage as GeoJSON</a>
+  </div>
+</div>
+
+<main>
+  <section>
+    <h3>Current coverage</h3>
+    <div id="map" aria-label="Live coverage map"></div>
+    <div class="legend" id="legend"></div>
+    <p id="maphint">Live coverage from the server's own RF ear + wardriving observations.
+       Cells are the single-source-of-truth status summary of the recorded dot-facts inside
+       them (see <em>How the map is honest</em> below).</p>
+  </section>
+
+  <section>
+    <h3>What this is</h3>
+    <div class="cols">
+      <article>
+        <h4>Measured, not simulated</h4>
+        <p>Coverage comes from <b>real RF reports</b>, not terrain math. A server node listens on
+           <code>#wardriving</code>; participants' phones pair to a Meshtastic radio and map the
+           mesh as they move. The result is a map of where the mesh is <i>actually</i> heard.</p>
+      </article>
+      <article>
+        <h4>Self-hosted &amp; open</h4>
+        <p>Runs on your own hardware (<code>GPL-3.0</code>). No vendor account, no API key, no
+           MQTT broker — a from-scratch server built for Meshtastic.</p>
+      </article>
+      <article>
+        <h4>How the map is honest</h4>
+        <p>Dots are precise GPS facts. <b>Cells are just a summarized query view</b> of the
+           recorded dot-facts inside them — one cell shows the top-rung status recorded there.
+           Imprecise fixes are filtered from the map (not counted), and a cell's colour is the
+           single source of truth the whole UI shares.</p>
+      </article>
+      <article>
+        <h4>Built for airtime etiquette</h4>
+        <p>Survey mode, adaptive back-off, and a CLIENT_MUTE ear keep the tool honest to the mesh
+           it maps — a coverage mapper should never flood the very network it surveys.</p>
+      </article>
+    </div>
+  </section>
+
+  <section>
+    <h3>Get involved</h3>
+    <div class="cols">
+      <article>
+        <h4>Run the map</h4>
+        <p>Open the <a href="/client/">live map</a> to inspect current coverage by cell, node
+           presence, and recent routes — or pull <a href="/map/grid.geojson">GeoJSON</a> into any
+           GIS or the official Meshtastic app as a network layer.</p>
+      </article>
+      <article>
+        <h4>Contribute coverage</h4>
+        <p>Tune a Meshtastic radio to your mesh's <code>#wardriving</code> channel, pair a phone
+           browser, and drive the areas that need proving. Every cell you record is dated and
+           queryable — an honest contribution to the map.</p>
+      </article>
+    </div>
+  </section>
+</main>
+
+<footer>
+  Wardriving · GPL-3.0-or-later · serves its own RF data · no MQTT · no telemetry to anyone.
+  This page is self-hosted like the map it shows. Free to self-host, fork, and improve.
+</footer>
+
+<script>
+// ── theme cycle (light / dark / system) ────────────────────────────────
+const THEMES = ["dark", "light", "system"];
+let theme = localStorage.getItem("wardriving-theme") || "dark";
+function apply(mode) {
+  const dark = mode === "dark" || (mode === "system" &&
+    matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+}
+apply(theme);
+
+// ── keyless basemaps (Esri + OSM — Carto's CDN needs a paid key now) ──
+const TILES = {
+  light: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}"],
+  dark:  ["https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"],
+  osm:   ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+};
+const ATTR = { light: "© Esri · TomTom · © OpenStreetMap contributors",
+               dark:  "© Esri · © OpenStreetMap contributors",
+               osm:   "© OpenStreetMap contributors" };
+
+// ── the status vocabulary (matches server status_name + /client/ legend) ──
+// [server status_name, display label, color, description].
+// DISPLAY order = rainbow spectrum (red→yellow→green→teal→cyan→purple→gray),
+// same axis as the /client/ map legend. TX orange is out of the legend (zero
+// live rows); the cell fill map below keeps its color defensively.
+const STATUS = [
+  ["DROP",       "Red· Drop",                          "#bd2130", "unconfirmed — dropped"],
+  ["OBS_YELLOW", "Yellow· Oscar Mike (Mobile Recon)",  "#fadb14", "recon pair both moving (transient)"],
+  ["BIDIR",      "Green· Roger (HQ)",                   "#1e7e34", "server heard direct (proven)"],
+  ["OBS_TEAL",   "Teal· Roger (Recon)",                 "#0d9488", "recon-confirmed, one party parked (proven)"],
+  ["RX",         "Cyan· Copy (Relay)",                  "#17a2b8", "acked via relay"],
+  ["DISC",       "Purple· Intercept (Other Node)",      "#6f42c1", "heard other-node traffic"],
+  ["DEAD",       "Gray· Dead",                          "#6c757d", "heard, not re-broadcast"],
+];
+function rank(s){ return ({0:1,2:2,3:2,5:3,8:4,9:5,1:6,6:4,7:4}[s]||0); }
+
+// Base path: honor a mount prefix (e.g. /ward/) if present, else root.
+const _prefix = (location.pathname.match(/^(\/[^/]+)\//) || [null, ""])[1];
+const GRID_URL = `${_prefix}/map/grid.geojson`;
+const HEALTH_URL = `${_prefix}/api/health`;
+
+// ── live stats ────────────────────────────────────────────────────────
+async function loadStats() {
+  try {
+    const r = await fetch(HEALTH_URL);
+    if (!r.ok) throw 0;
+    const h = await r.json();
+    document.getElementById("stGrid").textContent = h.counts?.grid_cells ?? "—";
+    document.getElementById("stObs").textContent = h.counts?.observations ?? "—";
+    document.getElementById("stNodes").textContent = h.counts?.nodes ?? "—";
+    const mx = h.obs_ts?.max;
+    document.getElementById("stFresh").textContent = mx
+      ? Math.max(0, Math.round((Date.now() - mx) / 60000)) + "m ago" : "—";
+    const b = document.getElementById("liveBadge");
+    b.textContent = (h.db_ok === false || !h.counts) ? "degraded" : "live";
+    b.style.color = h.db_ok ? "var(--accent)" : "#f87171";
+    b.style.borderColor = h.db_ok ? "rgba(74,222,128,.35)" : "rgba(248,113,113,.35)";
+  } catch (e) {
+    document.getElementById("stGrid").textContent = "—";
+    document.getElementById("liveBadge").textContent = "offline";
+    document.getElementById("liveBadge").style.color = "#f87171";
+  }
+}
+
+// ── legend ────────────────────────────────────────────────────────────
+const lg = document.getElementById("legend");
+STATUS.forEach(([, label, c, desc])=> {
+  const s = document.createElement("span");
+  s.innerHTML = `<span class="swatch" style="background:${c}"></span>${label}`;
+  s.title = desc;
+  lg.appendChild(s);
+});
+
+// ── map ───────────────────────────────────────────────────────────────
+let map = null;
+function styleFor(dark) {
+  const key = dark ? "dark" : "light";
+  return {
+    version: 8,
+    glyphs: "https://tiles.openfreemap.org/glyphs/noto_sans/{fontstack}/{range}.pbf",
+    sources: { base: { type:"raster", tiles:TILES[key], tileSize:256, attribution:ATTR[key] } },
+    layers: [{ id:"base", type:"raster", source:"base", minzoom:0, maxzoom:20,
+               paint: dark ? { "raster-opacity": 0.85 } : {} }],
+  };
+}
+function addGrid() {
+  if (!map || map.getSource("grid")) return;
+  map.addSource("grid", { type:"geojson", data:{type:"FeatureCollection", features:[]} });
+  map.addLayer({ id:"grid-fill", type:"fill", source:"grid",
+    paint:{ "fill-color": ["match", ["get","status"],
+      1,"#1e7e34",5,"#17a2b8",2,"#fd7e14",3,"#6c757d",6,"#6f42c1",7,"#20c997",
+      8,"#0d9488",9,"#fadb14",0,"#bd2130","#6c757d"],
+      "fill-opacity":["interpolate",["linear"],["get","q"],0,0.15,3,0.5] } });
+}
+// Fit ONCE, to the coverage core — mirrors /client/ (app.js fitToCoverage).
+// Two bugs this fixes: (1) the naive min/max envelope fit zooms out to
+// continental scale when far-flung outlier cells exist; (2) calling it on
+// every 30s grid poll yanked the camera away from the zoom the user chose.
+let _landingFitted = false;
+function fitTo(fc){
+  if (_landingFitted || !fc || !fc.features || !fc.features.length) return;
+  _landingFitted = true;
+  try {
+    const pts = fc.features.map(f => f.geometry.coordinates[0].slice(0, 4)
+      .map(p => [p[0], p[1]])).flat();
+    const lons = pts.map(p => p[0]).sort((a, b) => a - b);
+    const lats = pts.map(p => p[1]).sort((a, b) => a - b);
+    const pct = (arr, p) => arr[Math.min(arr.length - 1, Math.floor(arr.length * p))];
+    const lonMin = pct(lons, 0.02), lonMax = pct(lons, 0.98);
+    const latMin = pct(lats, 0.02), latMax = pct(lats, 0.98);
+    const spanLon = lonMax - lonMin;
+    const padLon = Math.max(spanLon * 0.12, 0.05);
+    const padLat = Math.max((latMax - latMin) * 0.12, 0.05);
+    map.fitBounds([[lonMin - padLon, latMin - padLat], [lonMax + padLon, latMax + padLat]],
+      { padding: 40, duration: 800, maxZoom: 13 });
+  } catch (_e) { /* keep the default Buffalo framing */ }
+}
+async function fetchGrid(){
+  try {
+    const r = await fetch(GRID_URL + "?fill_opacity=0.55");
+    const fc = await r.json();
+    if (!fc || !fc.features || !fc.features.length) {
+      map.getSource("grid")?.setData({type:"FeatureCollection",features:[]});
+      return;
+    }
+    map.getSource("grid")?.setData(fc);
+    fitTo(fc);
+  } catch (e) { /* keep last render */ }
+}
+function initMap(){
+  map = new maplibregl.Map({ container:"map", style:styleFor(document.documentElement.dataset.theme==="dark"),
+    center:[-78.9,42.9], zoom:10 });
+  map.addControl(new maplibregl.NavigationControl({showCompass:false}), "bottom-right");
+  map.on("style.load", ()=>{ addGrid(); });
+  map.on("load", ()=>{ addGrid(); fetchGrid(); setInterval(fetchGrid, 30000); });
+  map.on("click","grid-fill",(e)=>{
+    const p=e.features[0]?.properties||{};
+    const nm=STATUS.find(s=>s[0]===p.status_name);
+    new maplibregl.Popup({closeButton:true, maxWidth:"240px"})
+      .setLngLat(e.lngLat)
+      .setHTML(`<b>${nm?nm[1]:p.status_name}</b>${nm?`<br><span>${nm[3]}</span>`:""}<br><span>samples: ${p.n}${(p.coord? ", "+p.coord : "")}</span>`)
+      .addTo(map);
+  });
+}
+if (location.protocol.startsWith("http")) {
+  if (window.maplibregl) initMap(); else window.addEventListener("load", initMap, {once:true});
+}
+loadStats();
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change",
+  ()=> apply(localStorage.getItem("wardriving-theme") === "system" ? "system" : theme));
+</script>
+</body>
+</html>

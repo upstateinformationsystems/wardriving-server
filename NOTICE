@@ -1,0 +1,17 @@
+wardriving server for Meshtastic
+Copyright (C) 2026 Upstate Information Systems, LLC (hello@upstateinformationsystems.com)
+SPDX-License-Identifier: GPL-3.0-or-later
+
+This product is licensed under the GNU General Public License v3.0 or later
+(see LICENSE).
+
+Attribution / third-party notices
+----------------------------------
+
+- Depends on the Meshtastic Python SDK (https://github.com/meshtastic/python),
+  which is licensed GPL-3.0; this project is therefore GPL-3.0 to remain
+  compatible. The SDK is used as a library dependency and is not vendored here.
+
+Other runtime dependencies (Flask — BSD-3-Clause; waitress — ZPL 2.1;
+websockets — BSD-3-Clause; bleak — MIT; Pillow — MIT-CMU) are permissively
+licensed and compatible with GPL-3.0. See each project for its full terms.

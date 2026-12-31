@@ -1,0 +1,77 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Runtime data (never commit)
+*.db
+*.db-wal
+*.db-shm
+*.db.live
+*.db.rebuild
+*.sqlite
+.env
+*.env
+
+# Local tooling / scratch
+/cache/
+.coverage
+htmlcov/
+dist/
+build/
+node_modules/
+e2e/test-results/
+e2e/playwright-report/
+
+# OS
+.DS_Store
+Thumbs.db
+node_modules/
+
+# DB backups
+*.db.bak
+*.bak
+
+# Auto-generated gate evidence log (cmd captures; recomputable)
+GATES.evidence.md
+
+# Auto-generated per-ledger gate evidence (recomputable via gate_check)
+GATES.*.evidence.md
+
+# HTTPS proxy secrets — never commit private keys
+tools/https-proxy/*-key.pem
+# HTTPS proxy key backups — never stagable (dev private key leaves gitignore too easily)
+tools/https-proxy/*.bak-*
+ward.log
+*.log
+
+# Public-release hygiene — keep local-only, never publish
+GATES*.md
+serve-backup*.json
+tools/https-proxy/*.pem
+
+# Internal design/progress notes — deliberately NOT in the public repo
+# (relocated outside the tree; see docs/README.md). Kept here so they can't be
+# re-added by accident.
+MVP_STATUS.md
+docs/GAP_ANALYSIS.md
+docs/FEATURE_GAP_PROPOSALS.md
+docs/BLE_PROGRESS_2026-09-06.md
+docs/SCALING.md
+docs/SMART_PING.md
+docs/TEST_SUITE.md
+docs/OBSERVER_BENCH.md
+docs/DEV_PROD_SPLIT.md
+docs/DRIVE_SETTINGS.md
+docs/WARD_MODE_DESIGN.md
+docs/observer-mode.md
+docs/NAVIGATION_ROUTE_SUGGESTION.md
+
+# Timestamped local DB backups (dev)
+*.db.bak-*
+
+# Internal analysis notes — not published (remove these lines to open-source them)
+docs/COMPETITIVE_LANDSCAPE.md

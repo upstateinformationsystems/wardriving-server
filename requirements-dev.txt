@@ -1,0 +1,11 @@
+# Development / test requirements: runtime deps + test, lint and audit tooling.
+#
+#   pip install -r requirements-dev.txt      # loose
+#   pip install -r requirements-dev.lock     # reproducible (what CI installs)
+#
+# The lint (ruff) and audit (pip-audit) tools are pinned so CI does not go red
+# when a new release changes rules or behaviour.
+-r requirements.txt
+pytest>=8.0
+ruff==0.17.1
+pip-audit==2.10.1

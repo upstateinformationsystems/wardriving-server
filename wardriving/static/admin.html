@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<!--
+  Wardriving — admin page (needs the admin WARD_SECRET).
+  Copyright (C) 2026 Upstate Information Systems, LLC (hello@upstateinformationsystems.com)
+  GPL-3.0-or-later. SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wardriving Admin</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { font-family: system-ui, sans-serif; margin: 0; padding: 20px; background: #11141a; color: #dfe4ec; }
+    h1 { font-size: 18px; }
+    h2 { font-size: 14px; margin: 20px 0 8px; border-bottom: 1px solid #2a3040; padding-bottom: 4px; }
+    .card { background: #1a1f29; border: 1px solid #2a3040; border-radius: 10px; padding: 14px; margin-bottom: 10px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
+    .stat { background: #232a38; border-radius: 8px; padding: 10px; }
+    .stat b { display: block; font-size: 20px; }
+    .stat span { font-size: 12px; opacity: .7; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    td, th { padding: 6px 8px; text-align: left; border-bottom: 1px solid #232a38; }
+    button { background: #1d7f4f; color: #fff; border: 0; border-radius: 6px; padding: 7px 12px; cursor: pointer; font-size: 13px; }
+    button.danger { background: #a03838; }
+    input { background: #0e1117; color: #dfe4ec; border: 1px solid #2a3040; border-radius: 6px; padding: 7px 10px; font-size: 13px; width: 100%; box-sizing: border-box; }
+    .row { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+    #status { margin: 10px 0; font-size: 13px; }
+    .err { color: #ff8a80; }
+    .ok { color: #7ce38b; }
+    .muted { opacity: .6; }
+  </style>
+</head>
+<body>
+  <h1>🧭 Wardriving — Admin</h1>
+  <div class="card">
+    <div class="row">
+      <input id="adminKey" type="password" placeholder="Admin WARD_SECRET" autocomplete="off" style="max-width:360px">
+      <button id="unlock">Unlock</button>
+      <button id="registerClient" class="secondary" style="background:#2a5064">+ Register client</button>
+      <button id="runBackup" style="background:#6b5b2e">Backup now</button>
+      <button id="runSim" style="background:#5a3f7a">Run coverage sim</button>
+      <button id="clearGrid" style="background:#8a3b3b" title="Wipe all map/grid cells (backs up first)">Clear map data</button>
+      <button id="clearAll" style="background:#8a3b3b" title="Wipe map cells AND the leaderboard (backs up first)">Clear map + leaderboard</button>
+    </div>
+    <div id="status" class="muted">enter the admin key to load admin data</div>
+  </div>
+
+  <h2>Service</h2>
+  <div class="card"><div class="grid" id="statsGrid"><div class="stat muted">locked</div></div></div>
+
+  <h2>Registered clients</h2>
+  <div class="card"><table><thead><tr><th>client_id</th><th>name</th><th></th></tr></thead>
+    <tbody id="clientsBody"><tr><td class="muted">locked</td></tr></tbody></table></div>
+
+  <h2>Nodes (positioned)</h2>
+  <div class="card"><table><thead><tr><th>short</th><th>node</th><th>status</th><th>last seen</th></tr></thead>
+    <tbody id="nodesBody"><tr><td class="muted">locked</td></tr></tbody></table></div>
+
+  <h2>Regions &amp; boundaries (IATA code + radius)</h2>
+  <div class="card" id="regionsCard"><div class="muted">locked</div></div>
+
+  <h2>Cell opacity (fade curve)</h2>
+  <div class="card" id="opacityCard"><div class="muted">locked</div>
+    <div class="muted" style="font-size:12px;margin-top:6px">
+      A cell paints at full opacity for the dwell period after its last report,
+      then fades linearly to the floor. Cells age out (ladder restarts) after
+      dwell + decay.
+    </div>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const BASE = (location.pathname.replace(/\/+$/,"").replace(/\/admin$/,""));
+    const api = (suffix, opts = {}) => {
+      const headers = {};
+      const k = localStorage.getItem("wardriving-admin-key") || "";
+      if (k) headers["X-API-Key"] = k;
+      if (opts.body) headers["Content-Type"] = "application/json";
+      return fetch(`${BASE}/api${suffix}`, { ...opts, headers });
+    };
+    function setStatus(msg, cls) { const s = $("status"); s.textContent = msg; s.className = cls || "muted"; }
+
+    $("unlock").onclick = async () => {
+      const k = $("adminKey").value.trim();
+      localStorage.setItem("wardriving-admin-key", k);
+      // Set the admin cookie so the PAGE itself authenticates (the server
+      // gates /admin/ behind the key — Gregory 2026-12-08). Reload to get
+      // the full UI if this was the login shell.
+      try {
+        const r = await fetch(`${BASE}/api/admin/login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ key: k }),
+        });
+        if (r.ok) { location.reload(); return; }
+      } catch (e) { /* fall through to the API-driven load */ }
+      load();
+    };
+
+    async function load() {
+      // health snapshot
+      const h = await api("/admin/health");
+      if (h.status === 401) { setStatus("🔑 wrong or missing admin key", "err"); return; }
+      const data = await h.json();
+      setStatus(`unlocked — v${data.version}, up ${Math.floor(data.uptime_s/3600)}h`);
+      $("statsGrid").innerHTML = Object.entries(data.counts)
+        .map(([k, v]) => `<div class="stat"><b>${v}</b><span>${k.replace(/_/g, " ")}</span></div>`).join("");
+      // clients
+      const cj = await (await api("/admin/clients")).json();
+      $("clientsBody").innerHTML = cj.length ? cj.map((c) =>
+        `<tr><td>${escapeHtml(c.client_id)}</td><td>${escapeHtml(c.name||"")}</td>
+         <td><button class="danger" data-cid="${escapeHtml(c.client_id)}">revoke</button></td></tr>`).join("")
+        : `<tr><td class="muted" colspan="3">no clients yet — register one with wardriving-cli</td></tr>`;
+      document.querySelectorAll("[data-cid]").forEach((btn) => {
+        btn.onclick = async () => { await api("/admin/clients/" + encodeURIComponent(btn.dataset.cid), { method: "DELETE" }); load(); };
+      });
+      // nodes (public endpoint)
+      const nj = await (await api("/nodes")).json();
+      const now = Date.now();
+      $("nodesBody").innerHTML = nj.length ? nj.slice(0, 40).map((n) =>
+        `<tr><td>${escapeHtml(n.short_name||"")}</td><td>${(n.node_num>>>0).toString(16)}</td>
+         <td>${n.online ? '<span class="ok">online</span>' : '<span class="err">offline</span>'}</td>
+         <td>${n.age_s==null?"—":Math.floor(n.age_s/60)+"m ago"}</td></tr>`).join("")
+        : `<tr><td class="muted" colspan="4">no positioned nodes</td></tr>`;
+      loadRegions();
+      loadOpacity();
+    }
+
+    // ── radius unit (US default: miles) — t_2fa51dc3 ─────────────────────
+    // Storage on the server is always km; the admin shows miles by default
+    // (Gregory: US-based, imperial is the friendly default). Per-region unit
+    // preference lives in localStorage so a reload keeps what the admin chose.
+    const KM_PER_MI = 1.609344;
+    function radiusUnit(id) {
+      try { return localStorage.getItem("wardriving-radius-unit-" + id) || "mi"; }
+      catch (e) { return "mi"; }
+    }
+    function radiusDisplay(km, id) {
+      if (km == null) return "";
+      return radiusUnit(id) === "km" ? km : +(km / KM_PER_MI).toFixed(1);
+    }
+    function onUnitChange(id) {
+      const inp = $("radius_" + id), sel = $("unit_" + id);
+      const km = parseFloat(inp.value);
+      try { localStorage.setItem("wardriving-radius-unit-" + id, sel.value); } catch (e) {}
+      // re-express the CURRENT numeric value in the newly chosen unit so the
+      // admin sees the same physical radius, not a 1.6x jump.
+      if (!isNaN(km) && inp.dataset.km != null) {
+        const baseKm = parseFloat(inp.dataset.km);
+        inp.value = sel.value === "km" ? baseKm : +(baseKm / KM_PER_MI).toFixed(1);
+      }
+    }
+
+    async function loadRegions() {
+      const card = $("regionsCard");
+      card.innerHTML = '<div class="muted">loading…</div>';
+      const rj = await (await api("/regions")).json();
+      if (!Array.isArray(rj)) { card.innerHTML = '<div class="err">failed to load regions</div>'; return; }
+      card.innerHTML = rj.map((r) => `
+        <div class="region-row" style="border-top:1px solid #2a3040;margin-top:8px;padding-top:8px">
+          <div class="row">
+            <input type="text" id="code_${r.id}" placeholder="IATA" value="${escapeHtml(r.code||"")}" style="max-width:90px" title="Region IATA code (e.g. BUF)">
+            <input type="text" id="name_${r.id}" placeholder="Name" value="${escapeHtml(r.name||"")}" style="flex:1" title="Display name (e.g. Buffalo, US)">
+            <input type="number" id="radius_${r.id}" placeholder="radius" data-km="${r.radius_km??""}" value="${r.radius_km!=null ? radiusDisplay(r.radius_km, r.id) : ""}" style="max-width:90px" step="any" title="Boundary radius">
+            <select id="unit_${r.id}" style="max-width:70px" title="Radius unit (US default: miles)" onchange="onUnitChange(${r.id})">
+              <option value="mi"${radiusUnit(r.id)==="km"?"":" selected"}>mi</option>
+              <option value="km"${radiusUnit(r.id)==="km"?" selected":""}>km</option>
+            </select>
+          </div>
+          <div class="row muted" style="font-size:12px">
+            id ${r.id} · ${r.cell_count||0} cells · boundary ${r.has_boundary?"✓ set":"—"}
+            <span style="flex:1"></span>
+            <button onclick="saveRegion(${r.id})">Save</button>
+            <button class="danger" onclick="clearBoundary(${r.id})">Clear</button>
+          </div>
+        </div>`).join("");
+    }
+
+    async function saveRegion(id) {
+      const code = $("code_"+id).value.trim();
+      const name = $("name_"+id).value.trim();
+      const radius = $("radius_"+id).value.trim();
+      const unit = $("unit_"+id).value;               // "mi" (US default) | "km"
+      if (!code) { setStatus("region needs an IATA code (e.g. BUF)", "err"); return; }
+      if (!radius) { setStatus("enter a radius to draw the boundary", "err"); return; }
+      const num = parseFloat(radius);
+      // Send the unit the admin chose; the server converts miles→km at the edge
+      // (storage stays km). radius_miles wins over radius_km when both present.
+      const body = unit === "km"
+        ? { code, name: name||null, radius_km: num }
+        : { code, name: name||null, radius_miles: num };
+      setStatus(`saving ${code} (${radius} ${unit})…`);
+      const r = await api("/admin/regions/"+id, { method: "PUT", body: JSON.stringify(body) });
+      const d = await r.json().catch(()=>({}));
+      setStatus(r.ok ? `✓ ${code} saved — ${radius} ${unit} boundary` : `failed: ${d.error||r.status}`, r.ok ? "ok" : "err");
+      loadRegions();
+    }
+
+    async function clearBoundary(id) {
+      const code = $("code_"+id)?.value.trim();
+      if (!confirm(`Clear the boundary for region ${code||id}?`)) return;
+      const r = await api("/regions/"+id+"/boundary", { method: "DELETE" });
+      setStatus(r.ok ? `√ cleared boundary for ${code||id}` : `clear failed: ${(await r.json().catch(()=>({}))).error||r.status}`, r.ok ? "ok" : "err");
+      loadRegions();
+    }
+
+    // ── cell opacity config (admin-configurable fade curve, 2026-12-08) ──
+    async function loadOpacity() {
+      const card = $("opacityCard");
+      try {
+        const r = await api("/admin/config");
+        if (r.status === 401) { return; }
+        const d = await r.json();
+        if (!d.ok) { card.innerHTML = '<div class="err">failed to load opacity config</div>'; return; }
+        const c = d.config;
+        card.innerHTML = `
+          <div class="row">
+            <label style="min-width:150px">Full-opacity period</label>
+            <input type="number" id="op_full" value="${c.opacity_full_days}" min="1" max="365" step="1" style="max-width:90px"> days
+          </div>
+          <div class="row">
+            <label style="min-width:150px">Decay period</label>
+            <input type="number" id="op_decay" value="${c.opacity_decay_days}" min="1" max="365" step="1" style="max-width:90px"> days
+          </div>
+          <div class="row">
+            <label style="min-width:150px">Top opacity</label>
+            <input type="number" id="op_top" value="${c.opacity_top}" min="0.1" max="1.0" step="0.05" style="max-width:90px">
+          </div>
+          <div class="row">
+            <label style="min-width:150px">Floor opacity</label>
+            <input type="number" id="op_floor" value="${c.opacity_floor}" min="0.0" max="1.0" step="0.05" style="max-width:90px">
+          </div>
+          <div class="row">
+            <span class="muted" style="font-size:12px">Age-out (ladder restart): ${d.age_out_days} days</span>
+            <span style="flex:1"></span>
+            <button onclick="saveOpacity()">Save</button>
+            <button class="secondary" onclick="resetOpacity()" style="background:#2a5064">Reset to defaults</button>
+          </div>`;
+      } catch (e) {
+        card.innerHTML = '<div class="err">failed to load opacity config</div>';
+      }
+    }
+
+    async function saveOpacity() {
+      const body = {
+        opacity_full_days: parseFloat($("op_full").value),
+        opacity_decay_days: parseFloat($("op_decay").value),
+        opacity_top: parseFloat($("op_top").value),
+        opacity_floor: parseFloat($("op_floor").value),
+      };
+      setStatus("saving opacity config…");
+      const r = await api("/admin/config", { method: "PUT", body: JSON.stringify(body) });
+      const d = await r.json().catch(()=>({}));
+      setStatus(d.ok ? `✓ opacity saved — age-out ${d.age_out_days} days` : `failed: ${d.error||r.status}`, d.ok ? "ok" : "err");
+      loadOpacity();
+    }
+
+    async function resetOpacity() {
+      if (!confirm("Reset opacity to defaults (30d dwell, 30d decay, top 1.0, floor 0.10)?")) return;
+      const r = await api("/admin/config", { method: "PUT", body: JSON.stringify({
+        opacity_full_days: 30, opacity_decay_days: 30, opacity_top: 1.0, opacity_floor: 0.10
+      })});
+      const d = await r.json().catch(()=>({}));
+      setStatus(d.ok ? "✓ reset to defaults" : `failed: ${d.error||r.status}`, d.ok ? "ok" : "err");
+      loadOpacity();
+    }
+
+    $("registerClient").onclick = async () => {
+      const r = await api("/clients", { method: "POST", body: JSON.stringify({ name: "device-" + Date.now() }) });
+      if (r.status === 401) { setStatus("admin key required", "err"); return; }
+      const d = await r.json();
+      setStatus(`client_id ${d.client_id} — secret: ${d.secret} (saved only here)`, "ok");
+      load();
+    };
+
+    $("runBackup").onclick = async () => {
+      setStatus("backing up… (up to 60s)");
+      const r = await api("/admin/backup", { method: "POST" });
+      const d = await r.json();
+      setStatus(d.ok ? `backup ok — ${d.output}` : `backup failed — ${d.stderr || d.error}`, d.ok ? "ok" : "err");
+    };
+
+    $("runSim").onclick = async () => {
+      setStatus("running sim… (up to ~60s)");
+      const r = await api("/sim/run", { method: "POST", body: JSON.stringify({ drivers: 5, seconds: 45 }) });
+      const d = await r.json();
+      setStatus(d.ok ? `sim ran: +${d.observations} obs` : `sim failed: ${d.error||r.status}`, d.ok ? "ok" : "err");
+    };
+
+    $("clearGrid").onclick = async () => {
+      if (!confirm("Clear ALL map/grid cells? This wipes the coverage heat map (a backup is taken first). Observations are NOT deleted.")) return;
+      setStatus("clearing map data (backing up first)…");
+      const r = await api("/admin/grid/clear", { method: "POST" });
+      const d = await r.json();
+      setStatus(d.ok ? `✓ cleared ${d.cleared} cell(s)${d.backup && typeof d.backup==="string" ? " · backup: "+d.backup : ""}` : `clear failed: ${d.error||r.status}`, d.ok ? "ok" : "err");
+      load();
+    };
+
+    $("clearAll").onclick = async () => {
+      if (!confirm("Clear ALL map cells AND the leaderboard? This wipes the coverage heat (grid cells) and the raw observations that drive the leaderboard (a backup is taken first). Nodes keep reporting — new data will re-appear.")) return;
+      setStatus("clearing map + leaderboard (backing up first)…");
+      const r = await api("/admin/reset", { method: "POST", body: JSON.stringify({ grid: true, observations: true }) });
+      const d = await r.json();
+      const c = d.cleared || {};
+      setStatus(d.ok ? `✓ cleared ${c.grid_cells ?? 0} cell(s) + ${c.observations ?? 0} obs${d.backup && typeof d.backup==="string" ? " · backup: "+d.backup : ""}` : `clear failed: ${d.error||r.status}`, d.ok ? "ok" : "err");
+      load();
+    };
+
+    function escapeHtml(s) {
+      return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    }
+
+    // auto-unlock if key already saved
+    if (localStorage.getItem("wardriving-admin-key")) load();
+  </script>
+</body>
+</html>

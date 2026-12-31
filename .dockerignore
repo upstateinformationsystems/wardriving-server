@@ -1,0 +1,27 @@
+# Keep the build context small and free of secrets/state.
+.git
+.gitignore
+.venv
+**/__pycache__
+*.pyc
+*.pyo
+.pytest_cache
+.ruff_cache
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.log
+.env
+*.env
+.wardriving.env
+GATES*.md
+backups
+tools
+scripts
+e2e
+docs
+tests
+deploy
+*.md
+!requirements.txt

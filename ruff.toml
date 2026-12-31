@@ -1,0 +1,41 @@
+# Ruff lint policy for the wardriving server (public).
+#
+# The ENFORCED set below is GREEN across the tree (CI runs `ruff check .`).
+# It covers real errors, undefined/unused names, import order, EOF hygiene,
+# flake8-bugbear, comprehensions, pyupgrade, simplify, ruff-specific checks, the
+# credential checks, and try/except/pass.
+#
+# Deliberately NOT enforced (documented, not silently ignored):
+#   E501   -- line length (not a hard rule here).
+#   BLE001 -- blind `except Exception`: the ingest / threading / network paths
+#             catch broadly ON PURPOSE (reconnect loops, best-effort probes); the
+#             22 sites are intentional and narrowing them would change behaviour.
+target-version = "py311"
+line-length = 100
+
+[lint]
+select = [
+    "E4", "E9",  # pycodestyle errors (import/IO groups)
+    "F",         # pyflakes (undefined names, unused imports/vars)
+    "I",         # isort
+    "W",         # pycodestyle warnings (e.g. missing newline at end of file)
+    "B",         # flake8-bugbear
+    "C4",        # flake8-comprehensions
+    "UP",        # pyupgrade
+    "SIM",       # flake8-simplify
+    "RUF",       # ruff-specific
+    "BLE",       # flake8-blind-except (BLE001 ignored below, by design)
+    "S105", "S106", "S107",  # hardcoded password / function-call with password
+    "S110",      # try/except/pass
+]
+ignore = [
+    "E501",    # line length -- not enforced
+    "BLE001",  # blind except -- intentional broad catches (see header)
+]
+
+[lint.per-file-ignores]
+# tools/ and scripts/ put the repo venv on sys.path before importing third-party
+# modules, so their imports legitimately follow code (E402).
+"tools/*" = ["E402"]
+"scripts/*" = ["E402"]
+"tests/*" = ["S105", "S106", "S107"]

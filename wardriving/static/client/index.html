@@ -1,0 +1,804 @@
+<!DOCTYPE html>
+<!--
+  Copyright (C) 2026 Upstate Information Systems, LLC (hello@upstateinformationsystems.com)
+  GPL-3.0-or-later. SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f1115">
+  <!-- iOS home-screen support: standalone, icon, status bar -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+  <title>Wardriving — Client</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="/static/vendor/maplibre-gl-3.6.2/maplibre-gl.css">
+  <script src="/static/vendor/maplibre-gl-3.6.2/maplibre-gl.js"></script>
+  <style>
+    body { max-width: 100vw; overflow-x: hidden; }
+    :root { color-scheme: light dark; }
+    /* light theme */
+    :root, html[data-theme="light"] {
+      --bg: #f5f6f8; --panel-bg: rgba(255,255,255,.96); --border: #d7dbe2;
+      --text: #1c2129; --muted: #6b7280; --accent: #166534;
+      --btn-bg: #1d7f4f; --btn-text: #fff; --btn2-bg: #e6e9ee; --btn-on: #0ea5e9;
+    }
+    /* dark theme */
+    html[data-theme="dark"] {
+      --bg: #0f1115; --panel-bg: rgba(15,17,21,.94); --border: #262a33;
+      --text: #d7dae0; --muted: #8b93a1; --accent: #4ade80;
+      --btn-bg: #1d7f4f; --btn-text: #fff; --btn2-bg: #2b3140; --btn-on: #38bdf8;
+    }
+    html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); }
+    #map { position: absolute; inset: 0; }
+    .panel { position: fixed; z-index: 10; left: 12px; top: 12px; background: var(--panel-bg);
+             border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+             font-size: 13px; width: 240px; box-shadow: 0 4px 18px rgba(0,0,0,.35); max-height: 88vh; overflow-y: auto; }
+    .panel.collapsed { display: none; }
+    .sheet-grip { display: none; }   /* mobile-only gesture grip */
+    .legend.collapsed { display: none; }
+    .panel h1 { font-size: 14px; margin: 0 0 6px; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 2px 0; }
+    .row .k { color: var(--muted); }
+    .badge { font-size: 12px; font-weight: 600; }
+    .ok { color: #4ade80; } .err { color: #f87171; } .wait { color: #facc15; }
+    button { background: var(--btn-bg); color: var(--btn-text); border: 0; padding: 7px 10px;
+             border-radius: 6px; margin-top: 8px; cursor: pointer; font-size: 13px; width: 100%; }
+    button.secondary { background: var(--btn2-bg); color: var(--text); }
+    button:disabled { opacity: .5; cursor: default; }
+    .seg { display: flex; gap: 4px; margin: 8px 0 4px; }
+    .seg button { margin: 0; padding: 5px 0; width: 33%; font-size: 12px; background: transparent; color: var(--muted); border: 1px solid var(--border); }
+    .seg button.on { color: var(--btn-text); background: var(--btn-on); border-color: var(--btn-on); }
+    /* Survey TX mode toggle (Active <-> Passive). ON = filled green + knob right,
+       OFF = gray track + knob left; the current mode word is also bold/highlighted. */
+    .switch-row { display: flex; align-items: center; gap: 12px; margin: 8px 0 4px; }
+    .switch-row .slbl { font-size: 12px; color: var(--muted); cursor: default; }
+    .switch-row .slbl.on { color: var(--text); font-weight: 700; }
+    .switch { position: relative; width: 48px; height: 28px; min-height: 0; border-radius: 14px;
+              border: 1px solid var(--border); background: var(--btn2-bg); padding: 0; margin: 0;
+              flex: 0 0 auto; -webkit-appearance: none; appearance: none; }
+    .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px;
+                     border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.35);
+                     transition: left .15s ease; }
+    .switch.on { background: var(--btn-bg); border-color: var(--btn-bg); }
+    .switch.on::after { left: 23px; }
+    label.lbl { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 3px; }
+    select { width: 100%; background: var(--btn2-bg); color: var(--text); border: 1px solid var(--border);
+             border-radius: 6px; padding: 6px; font-size: 13px; }
+    .tileinfo { font-size: 11px; color: var(--muted); margin-top: 4px; }
+    .legend { position: fixed; z-index: 10; right: 12px; bottom: 14px; background: var(--panel-bg);
+              border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px; }
+    .legend div { display: flex; align-items: center; gap: 8px; }
+    .sw { width: 14px; height: 14px; border-radius: 3px; display: inline-block;
+          border: 1px solid #888; box-sizing: border-box; }
+    .rides-row { display: flex; gap: 6px; }   /* layout helper reused by other rows */
+    /* LOS link-budget form (kanban t_fa2b030d): 9 compact fields, 3-up grid */
+    .losb-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 6px; margin-top: 4px; }
+    .losb-grid label { font-size: 10px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; }
+    .losb-grid input { width: 100%; box-sizing: border-box; background: var(--btn2-bg); color: var(--text);
+                       border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; font-size: 12px; }
+    /* Live status pill: real client state (radio / survey / GPS fix / queue),
+       not a static label. Segments are spans; colours reuse .ok/.err/.wait. */
+    #status { position: fixed; z-index: 10; left: 12px; bottom: 14px; background: var(--panel-bg);
+              border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; color: var(--muted);
+              font-size: 12px; display: flex; align-items: center; gap: 9px; white-space: nowrap;
+              max-width: calc(100vw - 24px); overflow: hidden; }
+    #status:empty { display: none; }
+    /* Mobile: tab-bar IA (maps to native iOS tab bar). Map full-bleed; the
+       active tab's pane shows as a bottom drawer above the tab bar. Width-based
+       (per iPhone rule — media off min-width, not height). */
+    @media (max-width: 480px) {
+      #map { inset: 0; }
+      .mobile-nav {
+        position: fixed; z-index: 20; left: 0; right: 0; bottom: 0;
+        height: calc(58px + env(safe-area-inset-bottom, 0px));
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+        background: var(--panel-bg); border-top: 1px solid var(--border);
+        display: flex; box-shadow: 0 -6px 20px rgba(0,0,0,.35);
+      }
+      .mobile-nav .tab {
+        flex: 1; border: 0; background: none; margin: 0; padding: 6px 0 0;
+        display: flex; flex-direction: column; align-items: center; gap: 2px;
+        color: var(--muted); width: auto;
+      }
+      .mobile-nav .tab .ico { font-size: 20px; line-height: 1; }
+      .mobile-nav .tab .t { font-size: 10px; }
+      .mobile-nav .tab.on { color: var(--btn-on); }
+      /* drawer above the tab bar, one pane at a time; z-index ABOVE the legend/status
+         (10) so an open pane covers the legend instead of the legend painting on top */
+      .panel {
+        position: fixed; z-index: 15; left: 0; right: 0; bottom: calc(58px + env(safe-area-inset-bottom, 0px));
+        top: auto; width: 100vw; max-width: none; max-height: 64vh; margin: 0;
+        box-sizing: border-box;   /* keep 100vw + padding + border INSIDE the viewport */
+        border-radius: 16px 16px 0 0; border: 1px solid var(--border); border-bottom: none;
+        padding: 10px 14px;
+        padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+        box-shadow: 0 -8px 30px rgba(0,0,0,.45); font-size: 12px; overflow-y: auto;
+        -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+        transition: height .22s cubic-bezier(.25,.8,.35,1);
+      }
+      /* iOS-style bottom sheet gestures (v166): the grip strip is the sheet's
+         persistent surface — collapsed it peeks above the tab bar and swiping
+         up (or tapping it) opens the drawer; on the open sheet, swiping down
+         anywhere at scroll-top (or on the grip) closes it. PEEK height (48px)
+         must match the JS constant. */
+      .sheet-grip {
+        display: block; height: 36px; margin: 0 -14px; position: relative;
+        touch-action: none; cursor: grab;
+      }
+      .sheet-grip::after {
+        content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+        width: 44px; height: 5px; border-radius: 3px; background: var(--border);
+      }
+      .panel.collapsed { display: block; padding: 6px 14px; }
+      .panel.collapsed .pane { display: none !important; }
+      .panel .pane { display: none; }
+      .panel .pane.active { display: block; }
+      .panel .pane h1 { font-size: 13px; text-align: center; margin-bottom: 8px; }
+      .panel button { font-size: 14px; padding: 12px 10px; min-height: 44px; }
+      .panel .seg button { min-height: 42px; }
+      .panel input, .panel select { font-size: 14px; min-height: 40px; }
+      .legend { font-size: 10px; right: 8px; bottom: calc(58px + env(safe-area-inset-bottom, 0px) + 8px); }
+      #status { font-size: 10px; gap: 7px; left: 8px; max-width: calc(100vw - 16px);
+                bottom: calc(58px + env(safe-area-inset-bottom, 0px) + 8px); }
+      /* v166: while the drawer is collapsed its grip peeks above the tab bar —
+         lift the legend/status pills clear of it (drawer-open state already
+         covers them via z-index, which is intended). */
+      body.panels-hidden .legend, body.panels-hidden #status {
+        bottom: calc(58px + env(safe-area-inset-bottom, 0px) + 52px);
+      }
+    }
+    /* Desktop/tablet: keep the original left panel (no regression). */
+    @media (min-width: 481px) {
+      .panel { position: fixed; z-index: 15; left: 12px; top: 12px;
+               background: var(--panel-bg); border: 1px solid var(--border);
+               border-radius: 10px; padding: 10px 12px; font-size: 13px;
+               width: 240px; box-shadow: 0 4px 18px rgba(0,0,0,.35);
+               max-height: 88vh; overflow-y: auto; }
+      .panel.collapsed { display: none; }
+      .panel .pane { display: block !important; }
+      .mobile-nav { display: none !important; }
+    }
+  </style>
+</head>
+<body data-theme-placeholder="">
+  <div id="map"></div>
+
+  <!-- Panel toggle retired (v151): the bottom tab bar opens/closes the
+       drawer (active-tab tap closes, other tabs open); desktop collapses
+       with Esc. The old ▸ button at upper-left is gone. -->
+
+  <div class="panel">
+    <!-- Sheet grip (v166): iOS-style bottom-sheet drag handle. Visible only
+         at mobile widths; swipe up opens the drawer, swipe down closes it. -->
+    <div class="sheet-grip" id="sheetGrip" aria-hidden="true"></div>
+
+    <!-- Map pane retired (v151): it held only the 'Wardriving' title, which
+         the user asked to remove. The Map tab shows the full-bleed map and
+         closes the drawer; the tab bar itself is the drawer toggle. -->
+
+
+    <!-- Drive pane: the field-work actions -->
+    <section class="pane" data-pane="drive">
+      <h1>🚗 Drive</h1>
+      <button id="connectRadio" class="secondary">🔌 Connect radio</button>
+      <button id="configureNode" class="secondary" style="margin-top:4px">⚙️ Configure Node Channel</button>
+      <!-- Channel-block banner (PRIMARY-LEAK guard): shown while the connected
+           radio lacks the Wardriving channel — location broadcasts are blocked. -->
+      <div id="channelBlockBanner" style="display:none;margin-top:6px;padding:8px 10px;border-radius:8px;background:rgba(185,28,28,.18);border:1px solid #b91c1c;color:#fecaca;font-size:12px;line-height:1.35">
+        ⛔ Your radio is missing the <b>Wardriving</b> channel, so location broadcasts are <b>BLOCKED</b> (they must never ride the public primary channel).<br>
+        Tap ⚙️ Configure Node Channel above to provision it.
+      </div>
+      <div class="rides-row" id="radioTransportWrap" style="margin-top:6px;display:none">
+        <label class="lbl" style="flex:0 0 auto">via:</label>
+        <div class="theme-seg" id="radioTransport">
+          <button data-transport="ble" class="on">Bluetooth</button>
+          <button data-transport="serial">Serial</button>
+        </div>
+        <span id="radioTransportHint" class="tileinfo" style="margin-top:2px;font-size:10px"></span>
+      </div>
+
+      <label class="lbl">Survey TX <span id="surveyStatus" class="tileinfo" style="font-weight:700"></span>
+        <span id="surveyCountdown" class="tileinfo" style="font-weight:700;color:var(--link)"></span>
+      </label>
+      <div class="switch-row">
+        <span class="slbl" id="slblPassive">Passive</span>
+        <button id="surveyToggle" class="switch on" role="switch" aria-checked="true"
+                aria-label="Survey auto transmit" title="ON = Active (auto broadcast on an interval); OFF = Passive (no auto TX, just overhear/decode the mesh; Ping now still sends one on demand)"></button>
+        <span class="slbl on" id="slblActive">Active</span>
+      </div>
+      <div class="switch-row">
+        <span class="slbl on" id="slblFixed">Fixed</span>
+        <button id="smartToggle" class="switch" role="switch" aria-checked="false"
+                aria-label="Smart ping"
+                title="OFF = Fixed interval poll (one broadcast every interval). ON = Smart: only ping where the map can improve (non-green or aging-green cells), skip already-full green cells, and pause while the radio's channel utilization is high."></button>
+        <span class="slbl" id="slblSmart">Smart</span>
+      </div>
+      <div class="tileinfo" style="margin-top:2px">Smart = ping only where coverage can improve (skips full-green cells; pauses when the channel is busy).</div>
+      <label class="lbl">Follow my location</label>
+      <div class="switch-row">
+        <span class="slbl on" id="slblFollowOff">Off</span>
+        <button id="followToggle" class="switch" role="switch" aria-checked="false"
+                aria-label="Follow my location"
+                title="ON = keep the map centered on the phone's GPS position while you drive (auto-follow). OFF = let the map stay where you put it. Follow arming is also what lets the survey TX know the phone has a locked position."></button>
+        <span class="slbl" id="slblFollowOn">On</span>
+      </div>
+      <div class="tileinfo" id="followStatus" style="margin-top:2px">not following</div>
+      <button id="surveyPing" class="secondary" title="Ping = send one want_ack position broadcast over RF to the mesh now, to see who/if the network answers and confirm this node is alive.">📡 Ping now</button>
+      <!-- Rides block removed (2026-10-18): the server auto-buckets rides from
+           observation timestamps; the named-ride UI was unused in practice. -->
+    </section>
+
+    <!-- Explore pane: map-data / coverage configuration -->
+    <section class="pane" data-pane="explore">
+      <h1>🧭 Explore</h1>
+      <label class="lbl">Grid mode</label>
+      <select id="gridSizeSelect">
+        <option value="300">Simplified 300m</option>
+        <option value="100">Detailed 100m</option>
+      </select>
+      <div class="rides-row">
+        <button id="coverageOnlyBtn" class="secondary" title="Show only the server-rendered coverage raster (fastest on low-end devices)">🖼 Coverage only: off</button>
+      </div>
+
+      <label class="lbl">Cell color</label>
+      <select id="overlaySelect">
+        <option value="status">Status (BIDIR/RX/…)</option>
+        <option value="effective">Effective coverage (quality)</option>
+        <option value="signal">Signal strength (RSSI)</option>
+        <option value="pingage">Ping age (recency)</option>
+      </select>
+      <select id="spectrumSelect" style="margin-top:4px" title="Color spectrum for effective/signal overlays">
+        <option value="rg">Spectrum: weak red → strong green</option>
+        <option value="rb">Spectrum: weak red → strong blue</option>
+      </select>
+
+      <label class="lbl">Effective coverage</label>
+      <select id="minqSelect">
+        <option value="0">All quality</option>
+        <option value="1">≥ 1 (heard+)</option>
+        <option value="2">≥ 2 (good)</option>
+        <option value="3">≥ 3 (best / confirmed)</option>
+      </select>
+      <select id="minSamplesSelect" style="margin-top:4px" title="Only show cells with at least this many samples">
+        <option value="0">any sample count</option>
+        <option value="1">≥ 1 sample</option>
+        <option value="5">≥ 5 samples</option>
+        <option value="10">≥ 10 samples</option>
+        <option value="30">≥ 30 samples</option>
+      </select>
+      <select id="consumedHopsSelect" style="margin-top:4px" title="Only evidence that consumed at most this many relays to reach its listener (0 = direct-only; unknown always shown)">
+        <option value="">Any hops (consumed)</option>
+        <option value="0">0 hops — direct only</option>
+        <option value="1">≤ 1 hop</option>
+        <option value="2">≤ 2 hops</option>
+        <option value="3">≤ 3 hops</option>
+        <option value="5">≤ 5 hops</option>
+        <option value="7">≤ 7 hops</option>
+      </select>
+      <div class="tileinfo" id="minqInfo" style="margin-top:2px"></div>
+
+      <button id="fitCoverage" class="secondary" style="margin-top:6px" title="Re-center the map on the coverage cells">🔄 Fit to coverage</button>
+
+      <label class="lbl">Filters <span id="filterCount" style="font-weight:700"></span></label>
+      <div class="rides-row" id="filterChips" style="flex-wrap:wrap;gap:4px"></div>
+      <div class="rides-row">
+        <input id="filterActor" type="text" placeholder="actor node (0x…)" style="flex:1;min-width:0;font-size:12px">
+        <button id="filterApply" class="secondary" title="Add actor filter">＋</button>
+      </div>
+      <div class="seg" id="statusFilterSeg"></div>
+
+      <label class="lbl">Palette</label>
+      <select id="paletteSelect">
+        <option value="default">Default</option>
+        <option value="deuteranopia">Deuteranopia-safe</option>
+        <option value="protanopia">Protanopia-safe</option>
+        <option value="tritanopia">Tritanopia-safe</option>
+        <option value="mono">Monochrome</option>
+      </select>
+
+      <label class="lbl">Line of Sight</label>
+      <div class="rides-row">
+        <button id="losMode" class="secondary" title="Click two points on the map to check terrain line-of-sight">📐 LOS: off</button>
+      </div>
+      <div id="losMsg" class="tileinfo"></div>
+      <label class="lbl">Link budget <span style="font-size:10px">— RF edits recompute instantly; heights refetch terrain</span></label>
+      <div id="losBudgetForm" class="losb-grid">
+        <label>TX power (dBm)<input id="losBTxDbm" type="number" step="1" value="20"></label>
+        <label>TX gain (dBi)<input id="losBTxGain" type="number" step="0.5" value="3"></label>
+        <label>TX cable (dB)<input id="losBTxCable" type="number" step="0.1" value="0.5"></label>
+        <label>RX gain (dBi)<input id="losBRxGain" type="number" step="0.5" value="3"></label>
+        <label>RX cable (dB)<input id="losBRxCable" type="number" step="0.1" value="0.5"></label>
+        <label>RX sens (dBm)<input id="losBRxSens" type="number" step="1" value="-118"></label>
+        <label>Freq (MHz)<input id="losBFreq" type="number" step="0.005" value="915"></label>
+        <label>TX height (m)<input id="losBHtA" type="number" step="1" value="2"></label>
+        <label>RX height (m)<input id="losBHtB" type="number" step="1" value="2"></label>
+      </div>
+      <div id="losBudgetMsg" class="tileinfo">Pick 2 points with 📐 LOS to compute the link budget.</div>
+
+      <label class="lbl">Mesh topology</label>
+      <div class="rides-row">
+        <button id="topoLinksBtn" class="secondary" title="Draw node-to-node heard links (who directly heard whom)">🕸 Neighbor links: off</button>
+      </div>
+      <div class="tileinfo" id="topoInfo">Click a node to highlight its repeater coverage footprint.</div>
+
+      <label class="lbl">Dead zones</label>
+      <div class="rides-row">
+        <button id="gapsBtn" class="secondary" title="Overlay inferred coverage gaps between this device's fixes (MeshMonitor gap rule)">🕳 Dead zones: off</button>
+      </div>
+      <div class="tileinfo" id="gapsInfo">Turn on to overlay inferred coverage gaps between this device's fixes.</div>
+
+      <label class="lbl">Predicted reach</label>
+      <div class="rides-row">
+        <button id="projBtn" class="secondary" title="Overlay the PREDICTED reach ring from the map center (terrain + link budget projection — inferred, never observed)">🛰 Predicted reach: off</button>
+      </div>
+      <div class="tileinfo" id="projInfo">Turn on to overlay the PREDICTED reach ring from the map center (terrain + link budget — inferred, never observed).</div>
+
+      <label class="lbl">Coverage route</label>
+      <div class="rides-row">
+        <button id="navBtn" class="secondary" title="Suggest a drive through empty coverage cells and hand each hop off to Google/Apple Maps (turn-by-turn lives in the maps app — not here)">🛣 Coverage route: off</button>
+      </div>
+      <div class="tileinfo" id="navInfo">Turn on to plan a loop through empty cells near you; each hop hands off to your maps app.</div>
+      <div class="tileinfo" id="navStops"></div>
+
+      <label class="lbl">Jump to</label>
+      <div class="rides-row">
+        <input id="placeSearch" type="text" placeholder="place name (e.g. Buffalo NY)" style="flex:1;min-width:0;font-size:12px">
+        <button id="placeGo" class="secondary" title="Center the map on a place">➤</button>
+      </div>
+      <div id="placeMsg" class="tileinfo"></div>
+    </section>
+
+    <!-- Settings pane: app / display settings -->
+    <section class="pane" data-pane="settings">
+      <h1>⚙️ Settings</h1>
+      <label class="lbl">API key</label>
+      <div class="rides-row" id="keyRow">
+        <input id="apiKeyInput" type="password" placeholder="Paste key (wardriving-cli register)" style="flex:1;min-width:0;min-height:42px;font-size:14px;padding:6px 8px" autocomplete="off">
+        <button id="keyReveal" class="secondary" title="Show / hide the key">👁</button>
+        <button id="apiKeySave" class="secondary" title="Save key to this device">Save</button>
+      </div>
+      <div class="rides-row" style="margin-top:6px">
+        <button id="keyCopy" class="secondary" title="Copy the saved key to the clipboard (export)">⧉ Export</button>
+        <button id="keyPaste" class="secondary" title="Paste a key from the clipboard and save it (import)">⧉ Import</button>
+      </div>
+      <div class="tileinfo" id="keyStatus" style="margin-top:2px"></div>
+
+      <div id="selfRegister" style="margin-top:8px;border-top:1px solid var(--border);padding-top:8px">
+        <label class="lbl">New device? Get a key (no invite needed)</label>
+        <div class="rides-row">
+          <input id="selfName" type="text" placeholder="Device name (auto: node short name)" style="flex:1;min-width:0" autocomplete="off">
+          <button id="selfRegisterBtn" class="secondary" title="Register this device for an API key">Get key</button>
+        </div>
+        <div class="tileinfo" id="selfRegisterStatus" style="margin-top:2px"></div>
+      </div>
+
+      <label class="lbl">Theme</label>
+      <div class="seg" id="themeSeg"></div>
+
+      <label class="lbl">History</label>
+      <input id="histSlider" type="range" min="0" max="100" value="100" style="width:100%">
+      <div class="tileinfo" id="histLabel" style="margin-top:2px">now</div>
+
+      <label class="lbl">Map tiles</label>
+      <select id="tileSelect"></select>
+      <div class="tileinfo" id="tileName"></div>
+
+      <label class="lbl" id="noiseLabel">Noise floor</label>
+      <canvas id="noiseCanvas" width="216" height="48" style="width:100%;height:48px;background:var(--btn2-bg);border-radius:6px"></canvas>
+      <div class="tileinfo" id="noiseInfo">—</div>
+
+      <label class="lbl">Community</label>
+      <div class="tileinfo" id="leaderboardList">…</div>
+      <div id="myContributions" class="tileinfo" style="margin-top:6px;border-top:1px solid var(--border);padding-top:6px">—</div>
+
+      <label class="lbl">Trace sweep</label>
+      <div class="tileinfo" id="sweepInfo">—</div>
+
+      <label class="lbl" id="keepAwakeLabel">Keep this phone awake <span id="keepAwakeStatus" class="tileinfo" style="font-weight:700"></span></label>
+      <div class="switch-row">
+        <span class="slbl on" id="slblAwakeOff">Off</span>
+        <button id="keepAwakeToggle" class="switch" role="switch" aria-checked="false"
+                aria-label="Keep this phone awake while Wardriving"
+                title="ON = try to keep the screen from locking/sleeping while driving (best-effort — the browser keep-awake is advisory and works on Android/Chrome and iOS 18.4+; it may not stop the passcode auto-lock). OFF = normal auto-lock."></button>
+        <span class="slbl" id="slblAwakeOn">On</span>
+      </div>
+      <div class="tileinfo" id="keepAwakeInfo" style="margin-top:2px">
+        Driving, the screen can auto-lock/sleep and stop the radio &amp; coverage. This
+        switch is <b>best-effort</b> (browser keep-awake is advisory); for a reliable drive
+        also use the OS settings below.
+      </div>
+      <div class="tileinfo" style="margin-top:2px">
+        <b>iPhone:</b> Settings → Display &amp; Brightness → <b>Auto-Lock → Never</b>,
+        and turn off "lock while looking at it".
+        <b>Android:</b> screen timeout → <b>Never</b>, turn off battery-saver, use
+        "Keep screen on while charging" / Developer-options "Stay awake" when plugged in.
+        <i>Restore these after the drive.</i> (Full sheet: <code>docs/DRIVE_SETTINGS.md</code>.)
+      </div>
+
+      <label class="lbl" id="autoReconnectLabel">Auto-reconnect radio</label>
+      <div class="switch-row">
+        <span class="slbl" id="slblAutoReconnectOff">Off</span>
+        <button id="autoReconnectToggle" class="switch on" role="switch" aria-checked="true"
+                aria-label="Auto-reconnect radio"
+                title="ON (default) = when the radio link drops or the tab comes back, silently re-attach to the last radio. OFF = stay disconnected; tap Connect radio to reconnect manually."></button>
+        <span class="slbl on" id="slblAutoReconnectOn">On</span>
+      </div>
+      <div class="tileinfo" id="autoReconnectInfo" style="margin-top:2px">
+        When ON, the client silently re-connects to the last radio after a drop
+        or a backgrounded tab. When OFF, it stays paused and you reconnect with
+        <b>Connect radio</b> — the last radio is still remembered for that manual
+        reconnect.
+      </div>
+
+      <label class="lbl">Antenna type</label>
+      <div class="switch-row">
+        <button class="switch attn" id="antennaAutoBtn" role="switch" aria-checked="true"
+                title="Antenna type unknown/unset — records carry no antenna label. Choose Internal or External to tag the observations you share."
+                style="width:auto;padding:0 12px;border-radius:6px">Auto</button>
+        <button class="switch attn" id="antennaIntBtn" role="switch" aria-checked="false"
+                title="The radio's built-in (internal) antenna. Tag your shared observations."
+                style="width:auto;padding:0 12px;border-radius:6px">Internal</button>
+        <button class="switch attn" id="antennaExtBtn" role="switch" aria-checked="false"
+                title="An attached external antenna (e.g. a gain/directional antenna). Tag your shared observations."
+                style="width:auto;padding:0 12px;border-radius:6px">External</button>
+      </div>
+      <div class="tileinfo" id="antennaInfo" style="margin-top:2px">
+        Which antenna is connected to this radio. The choice is <b>sent with every report
+        you share</b> and stored on the server so coverage can be interpreted by antenna type.
+        <b>Auto/unknown</b> records no antenna label.
+      </div>
+
+      <label class="lbl" id="reconLabel">Recon — share what I hear <span id="reconStatus" class="tileinfo" style="font-weight:700"></span></label>
+      <div class="switch-row">
+        <span class="slbl" id="slblReconOff">Off</span>
+        <button id="reconToggle" class="switch on" role="switch" aria-checked="true"
+                aria-label="Recon: forward foreign positions this client hears on RF to the server"
+                title="ON (default) = when this client hears a FOREIGN wardriving position report on RF, forward it to the server so coverage extends past the server's own RF ear. OFF = don't forward. Never forwards your own node."></button>
+        <span class="slbl on" id="slblReconOn">On</span>
+      </div>
+      <div class="tileinfo" id="reconInfo" style="margin-top:2px">
+        <b>Recon</b> is ON by default: positions you hear on the air are shared to build
+        coverage beyond the server's own ear. You're never sharing your own node's location
+        here — only foreign report packets you overheard. Turn off to stop forwarding.
+      </div>
+
+      <label class="lbl" style="border-top:1px solid var(--border);padding-top:10px">Connection &amp; diagnostics <span id="clientVer" style="font-size:10px;opacity:.5;font-weight:400"></span></label>
+      <div class="row"><span class="k">Server</span><span id="srv" class="wait">…</span></div>
+      <div class="row"><span class="k">WebSocket</span><span id="ws" class="wait">…</span></div>
+      <div class="row"><span class="k">Radio</span><span id="radio" class="wait">not connected</span></div>
+      <div class="row"><span class="k">Observations</span><span id="obsCount">0</span></div>
+      <div class="row"><span class="k">Nodes</span><span id="nodeCount">…</span></div>
+      <div class="tileinfo" style="margin-top:2px">Live link + data status. During a drive the map's status pill (bottom-left) shows what's happening.</div>
+
+      <label class="lbl" style="border-top:1px solid var(--border);padding-top:10px">Source code</label>
+      <div class="tileinfo" style="margin-top:2px">
+        Wardriving is free software (<b>GPL-3.0-or-later</b>). The complete corresponding
+        source — including all dependencies and modifications — is available at no charge
+        to anyone who has this app:
+        <a href="https://buffalora.org/opensource/">buffalora.org/opensource</a>
+      </div>
+    </section>
+  </div>
+
+  <!-- Mobile bottom navigation (tab-bar IA → maps to native iOS tab bar) -->
+  <nav class="mobile-nav" id="mobileNav">
+    <button class="tab on" data-tab="map" title="Map & status">
+      <span class="ico">🗺️</span><span class="t">Map</span>
+    </button>
+    <button class="tab" data-tab="drive" title="Connect & report">
+      <span class="ico">🚗</span><span class="t">Drive</span>
+    </button>
+    <button class="tab" data-tab="explore" title="Coverage controls">
+      <span class="ico">🧭</span><span class="t">Explore</span>
+    </button>
+    <button class="tab" data-tab="settings" title="App settings">
+      <span class="ico">⚙️</span><span class="t">Settings</span>
+    </button>
+  </nav>
+
+  <!-- Legend DISPLAY order = rainbow spectrum (red→yellow→green→teal→cyan→
+       violet→magenta, achromatic tail last). This is the DISPLAY axis only —
+       the promotion RANK ladder (server /api/ladder order) is a separate,
+       unchanged axis. Android parity: StatusPalette.LEGEND_DISPLAY. -->
+  <div class="legend">
+    <div><span class="sw" style="background:#bd2130"></span>Red· Drop — unconfirmed (dropped)</div>
+    <div><span class="sw" style="background:#fadb14"></span>Yellow· Oscar Mike (Mobile Recon) — recon pair both moving (transient)</div>
+    <div><span class="sw" style="background:#1e7e34"></span>Green· Roger (HQ) — server heard direct (proven — skip)</div>
+    <div><span class="sw" style="background:#0d9488"></span>Teal· Roger (Recon) — recon-confirmed, one party parked (proven — skip)</div>
+    <div><span class="sw" style="background:#17a2b8"></span>Cyan· Copy (Relay) — acked via relay</div>
+    <div><span class="sw" style="background:#6f42c1"></span>Purple· Intercept (Other Node) — heard other-node traffic</div>
+    <div><span class="sw" style="background:#ff69b4"></span>Pink· Co-travel (Partner) — a DOT, never a cell (skip-like)</div>
+    <div><span class="sw" style="background:#6c757d"></span>Gray· Dead — heard, not re-broadcast</div>
+    <div><span class="sw" style="background:#9db4c0"></span>STD· Standard position (no dot-grade fix)</div>
+    <div><span class="sw" style="background:#000000"></span>Black· skipped: cell already fully green</div>
+    <div><span class="sw" style="background:#ffffff"></span>White· skipped: channel congested</div>
+    <div><span class="sw" style="background:#ff69b4"></span>Pink· skipped: other reason</div>
+    <div class="tileinfo" style="margin-top:6px;opacity:.75">opacity = time: full 30d, fades to 10% (never dropped)</div>
+    <div class="tileinfo" style="margin-top:4px;border-top:1px solid var(--border);padding-top:4px">
+      <span style="display:inline-block;width:14px;height:10px;border-radius:3px;background:linear-gradient(90deg,#e74c3c,#f39c12,#2ecc71,#3498db,#9b59b6);margin-right:6px"></span>node badges (per-node color)<br>
+      <span style="display:inline-block;width:10px;height:10px;border-radius:50%;border:2px solid #3b82f6;background:rgba(59,130,246,.35);margin-right:6px"></span>session route<br>
+      <span style="display:inline-block;width:14px;height:0;border-top:3px dashed #f43f5e;margin-right:6px;vertical-align:middle"></span>dead-zone gap (inferred — hover for duration)<br>
+      <span style="display:inline-block;width:14px;height:10px;border-radius:3px;border:2px dashed #06b6d4;background:rgba(6,182,212,.12);margin-right:6px;vertical-align:middle"></span>predicted reach (inferred — NOT observed)<br>
+      <span style="display:inline-block;width:14px;height:0;border-top:3px dashed #f97316;margin-right:6px;vertical-align:middle"></span>coverage route (suggested — hands off to Maps)
+    </div>
+  </div>
+
+  <!-- Live client state: radio link · survey mode · GPS fix · offline/queue.
+       Rendered by renderStatusPill() in app.js; empty until first render. -->
+  <div id="status" role="status" title="Client status"></div>
+
+  <!-- ── Precision warning (point 2): shown when the client would share an
+       imprecise fix that precise coverage can't use. Non-blocking,
+       absolute within .app (never fixed). Hidden by default. -->
+  <div id="precWarning" role="alert" style="display:none;position:absolute;z-index:85;left:12px;right:12px;bottom:70px;background:rgba(120,72,24,.92);border:1px solid #e0a030;border-radius:10px;padding:12px 14px;font-size:13px;line-height:1.45;box-shadow:0 6px 24px rgba(0,0,0,.45)">
+    ⚠️ <b>Imprecise position</b> — your current GPS fix is too coarse to be used for coverage. It will <b>not</b> be considered, and further packets will not generate this session until a precise fix returns.
+  </div>
+
+  <!-- ── Onboarding (option 1): connect-first, invisible key ───────── -->
+  <!-- All overlays are position:absolute relative to .app, never fixed. -->
+  <div id="obWelcome" style="display:none;position:absolute;z-index:90;background:var(--panel-bg);border:1px solid var(--border);border-radius:12px;padding:20px;max-width:340px;margin:20px;box-shadow:0 8px 32px rgba(0,0,0,.5)">
+    <h3 style="margin:0 0 8px">Let's get you on the map</h3>
+    <p style="font-size:13px;color:var(--muted);line-height:1.5;margin:0 0 16px">Connect your radio — we'll take everything else for you.</p>
+    <div style="display:flex;gap:8px">
+      <button id="obBeginBtn" style="flex:1;background:#1d7f4f">Start setup</button>
+      <button id="obSkipAllBtn" class="secondary" style="flex:1">Skip</button>
+    </div>
+  </div>
+
+  <div id="obStep1" style="display:none;position:absolute;z-index:90;background:var(--panel-bg);border:1px solid var(--border);border-radius:12px;padding:20px;max-width:340px;margin:20px;box-shadow:0 8px 32px rgba(0,0,0,.5)">
+    <h3 style="margin:0 0 8px">Connect your radio</h3>
+    <p style="font-size:13px;color:var(--muted);line-height:1.5;margin:0 0 16px">Plug it in or pair it — we pick up its name automatically.</p>
+    <div style="display:flex;gap:8px">
+      <button id="obConnectBtn" style="flex:1;background:#1d7f4f">Connect radio</button>
+      <button id="obSkip1Btn" class="secondary" style="flex:1">Not now</button>
+    </div>
+    <div id="obStep1Status" class="tileinfo" style="margin-top:10px;min-height:1em"></div>
+  </div>
+
+  <div id="obStep2" style="display:none;position:absolute;z-index:90;background:var(--panel-bg);border:1px solid var(--border);border-radius:12px;padding:20px;max-width:340px;margin:20px;box-shadow:0 8px 32px rgba(0,0,0,.5)">
+    <h3 style="margin:0 0 8px">Share your position</h3>
+    <p style="font-size:13px;color:var(--muted);line-height:1.5;margin:0 0 16px">So we can zero in on the right region of the map.</p>
+    <div style="display:flex;gap:8px">
+      <button id="obPositionBtn" style="flex:1;background:#1d7f4f">Yes, use my position</button>
+      <button id="obSkip2Btn" class="secondary" style="flex:1">Not now</button>
+    </div>
+    <div id="obStep2Status" class="tileinfo" style="margin-top:10px;min-height:1em"></div>
+  </div>
+
+  <div id="obStep3" style="display:none;position:absolute;z-index:90;background:var(--panel-bg);border:1px solid var(--border);border-radius:12px;padding:20px;max-width:340px;margin:20px;box-shadow:0 8px 32px rgba(0,0,0,.5)">
+    <h3 style="margin:0 0 8px">Start your drive</h3>
+    <p style="font-size:13px;color:var(--muted);line-height:1.5;margin:0 0 16px">We'll report as you drive via survey TX. Use the Survey Active/Passive toggle to switch to silent listening anytime.</p>
+    <div style="display:flex;gap:8px">
+      <button id="obStartBtn" style="flex:1;background:#1d7f4f">Start driving</button>
+      <button id="obSkip3Btn" class="secondary" style="flex:1">Not now</button>
+    </div>
+    <div id="obStep3Status" class="tileinfo" style="margin-top:10px;min-height:1em"></div>
+  </div>
+
+  <!-- On-map confirmation -->
+  <div id="obCelebrate" style="display:none;position:absolute;z-index:100;background:var(--panel-bg);border:1px solid var(--border);border-radius:12px;padding:20px;max-width:340px;margin:20px;box-shadow:0 8px 32px rgba(0,0,0,.5)">
+    <h3 style="margin:0 0 8px">You're on the map ✓</h3>
+    <p style="font-size:13px;color:var(--muted);line-height:1.5;margin:0 0 16px">Your radio was heard — keep driving.</p>
+    <div style="display:flex;gap:8px">
+      <button id="obCelebrateClose" class="secondary" style="flex:1">Got it</button>
+    </div>
+  </div>
+
+  <!-- Channel provisioning confirmation popup -->
+  <div id="provisionPopup" style="display:none;position:fixed;z-index:100;inset:0;background:rgba(0,0,0,.6);align-items:center;justify-content:center">
+    <div style="background:var(--panel-bg);border:1px solid var(--border);border-radius:12px;padding:20px;max-width:340px;margin:20px;box-shadow:0 8px 32px rgba(0,0,0,.5)">
+      <h3 style="margin:0 0 8px">Provision Wardriving Channel?</h3>
+      <p style="font-size:13px;color:var(--muted);line-height:1.5;margin:0 0 16px">
+        This node needs the <strong>Wardriving</strong> secondary channel for full-precision position sharing.
+      </p>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:12px;background:var(--btn2-bg);padding:8px 10px;border-radius:6px">
+        <strong>Will configure:</strong><br>
+        Channel: "Wardriving" (secondary)<br>
+        Position precision: 32-bit (full GPS)<br>
+        Encryption: 16-byte custom PSK
+      </div>
+      <div style="display:flex;gap:8px">
+        <button id="provisionYes" style="flex:1;background:#1d7f4f">Provision</button>
+        <button id="provisionNo" class="secondary" style="flex:1">Skip</button>
+      </div>
+      <div id="provisionMsg" class="tileinfo" style="margin-top:10px;min-height:1em"></div>
+    </div>
+  </div>
+
+  <!-- Radio-settings alignment screen (READ-ONLY: never auto-writes the radio).
+       Shown when the connected node's LoRa or Wardriving-channel settings don't
+       match the wardriving mesh; directs the user to fix them in the official
+       Meshtastic app. The app only ever *reads* these settings. -->
+  <div id="radioSettingsScreen" style="display:none;position:fixed;z-index:99;inset:0;background:rgba(0,0,0,.62);align-items:center;justify-content:center">
+    <div style="background:var(--panel-bg);border:1px solid #b91c1c;border-radius:12px;padding:20px;max-width:360px;margin:20px;box-shadow:0 8px 32px rgba(0,0,0,.5)">
+      <h3 style="margin:0 0 8px;color:#fecaca">Radio settings mismatch</h3>
+      <pre id="radioSettingsText" style="white-space:pre-wrap;font:inherit;font-size:13px;color:var(--muted);line-height:1.5;margin:0 0 14px"></pre>
+      <button id="radioSettingsDismiss" class="secondary" style="width:100%">Dismiss</button>
+    </div>
+  </div>
+
+<script src="version.js"></script>
+<script type="module" src="app.js"></script>
+<script>
+  // Mobile bottom-nav tab switching (tab-bar IA). Desktop ignores this — panes
+  // are all visible there via CSS. Keeps all existing control IDs/handlers intact.
+  (function () {
+    var nav = document.getElementById("mobileNav");
+    if (!nav) return;
+    var panes = document.querySelectorAll(".panel .pane");
+    var panel = document.querySelector(".panel");
+    var activeTab = null;
+    function openPane(tab) {
+      activeTab = tab;
+      nav.querySelectorAll(".tab").forEach(function (t) {
+        t.classList.toggle("on", t.dataset.tab === tab);
+      });
+      panes.forEach(function (p) {
+        p.classList.toggle("active", p.dataset.pane === tab);
+      });
+      panel.classList.remove("collapsed");
+      document.body.classList.remove("panels-hidden");
+    }
+    function closeDrawer() {
+      activeTab = "map";
+      nav.querySelectorAll(".tab").forEach(function (t) {
+        t.classList.toggle("on", t.dataset.tab === "map");
+      });
+      panel.classList.add("collapsed");
+      document.body.classList.add("panels-hidden");
+    }
+    nav.addEventListener("click", function (e) {
+      var t = e.target.closest(".tab");
+      if (!t || !t.dataset.tab) return;
+      // Map tab: first tap closes the drawer (full-bleed map); further taps
+      // toggle the legend. Other tabs: tapping the already-active tab closes
+      // the drawer; any other tab opens it on that pane. The ▸ button's job.
+      if (t.dataset.tab === "map") {
+        if (!panel.classList.contains("collapsed")) { closeDrawer(); return; }
+        document.querySelector(".legend").classList.toggle("collapsed");
+        return;
+      }
+      if (t.dataset.tab === activeTab) { closeDrawer(); return; }
+      openPane(t.dataset.tab);
+    });
+    // default: map tab active; drawer closed on mobile (full-bleed map),
+    // left panel stays visible at load on desktop/tablet (old behaviour).
+    if (window.matchMedia("(min-width: 481px)").matches) {
+      activeTab = "map";
+      panel.classList.remove("collapsed");
+      document.body.classList.remove("panels-hidden");
+    } else {
+      closeDrawer();
+    }
+  })();
+</script>
+<script>
+  // iOS-style bottom-sheet gestures (v166): the collapsed drawer leaves a grip
+  // peek above the tab bar; swipe up (or tap the grip) opens it, and while
+  // open, swipe down anywhere at scroll-top (or on the grip) closes it. The
+  // sheet follows the finger during a vertical drag, then settles open/closed
+  // on distance+velocity, like UISheetPresentationController. Committing
+  // reuses the tab bar clicks so tab highlight/pane state stays consistent.
+  // Desktop is untouched (grip is display:none and gestures are touch-only).
+  (function () {
+    var nav = document.getElementById("mobileNav");
+    var panel = document.querySelector(".panel");
+    var grip = document.getElementById("sheetGrip");
+    if (!nav || !panel || !grip) return;
+    var mq = window.matchMedia("(max-width: 480px)");
+    var lastTab = "drive";      // what a swipe-up reopens (mirrors last picked tab)
+    var startY = 0, startX = 0, lastY = 0, tStart = 0, hNow = 0, hTarget = 0, dragging = false, startedOpen = false;
+
+    nav.addEventListener("click", function (e) {
+      var t = e.target.closest(".tab");
+      if (t && t.dataset.tab && t.dataset.tab !== "map") lastTab = t.dataset.tab;
+    });
+    function isOpen() { return !panel.classList.contains("collapsed"); }
+    function peekH() { return grip.offsetHeight + 12; } // padding 6px top+bottom
+    function fullH() {
+      // active pane's natural height, clamped to the CSS max-height (64vh)
+      var max = Math.round(window.innerHeight * 0.64);
+      return Math.max(peekH() + 80, Math.min(panel.scrollHeight, max));
+    }
+    function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+    function openSheet() {
+      // tab bar is the source of truth: clicking the tab sets pane .active,
+      // removes .collapsed and the highlight. Only click when it would OPEN
+      // (an active-tab tap would CLOSE); force the class path as fallback.
+      var t = nav.querySelector('.tab[data-tab="' + lastTab + '"]');
+      if (t && !t.classList.contains("on")) t.click();
+      else if (!isOpen()) {
+        panel.classList.remove("collapsed");
+        document.body.classList.remove("panels-hidden");
+      }
+      panel.style.height = "";
+    }
+    function closeSheet() {
+      nav.querySelector('.tab[data-tab="map"]').click(); // map tap = closeDrawer
+      panel.style.height = "";
+    }
+    function settle(toOpen) {
+      panel.style.overflow = ""; // let the settled sheet scroll again
+      panel.style.transition = ""; // restore the CSS ease for the snap
+      panel.style.height = (toOpen ? hTarget : peekH()) + "px";
+      setTimeout(function () {
+        if (toOpen) panel.style.height = ""; // auto = natural height (≤ 64vh)
+        else closeSheet();
+      }, 230);
+    }
+    panel.addEventListener("touchstart", function (e) {
+      if (!mq.matches || e.touches.length !== 1) return;
+      var t = e.touches[0];
+      startY = lastY = t.clientY; startX = t.clientX; tStart = Date.now();
+      dragging = false;
+      startedOpen = isOpen();
+      hTarget = fullH();
+      hNow = isOpen() ? clamp(panel.offsetHeight, peekH(), hTarget) : peekH();
+    }, { passive: true });
+    panel.addEventListener("touchmove", function (e) {
+      if (!mq.matches || e.touches.length !== 1) return;
+      var t = e.touches[0];
+      var dy = startY - t.clientY;   // + = up
+      var d = lastY - t.clientY;     // incremental (lastY = y BEFORE this update)
+      var onGrip = e.target === grip || grip.contains(e.target);
+      if (!dragging) {
+        // horizontal intent = map pan / tab swipe; leave it alone
+        if (Math.abs(t.clientX - startX) > Math.abs(dy) + 4) return;
+        if (Math.abs(dy) < 6) return;
+        // open sheet: hijack only downward at scroll-top, or on the grip
+        var allow = isOpen() ? (onGrip || (panel.scrollTop <= 0 && dy < 0)) : dy > 0;
+        if (!allow) return;
+        dragging = true;
+        if (!startedOpen) openSheet(); // commit tab+pane BEFORE finger-follow,
+        //                              so the revealed sheet is never blank
+      }
+      e.preventDefault(); // sheet-follow: stop content scroll / rubber-band
+      lastY = t.clientY;
+      panel.style.transition = "none";
+      panel.style.overflow = "hidden"; // clip-reveal while dragging
+      hNow = clamp(hNow + d, peekH(), hTarget);
+      panel.style.height = hNow + "px";
+    }, { passive: false });
+    function endDrag(e) {
+      if (!mq.matches) return;
+      var c = (e.changedTouches && e.changedTouches[0]) || { clientY: startY, clientX: startX };
+      var moved = Math.abs(c.clientY - startY) < 8 && Math.abs(c.clientX - startX) < 8
+                 && Date.now() - tStart < 350;
+      if (!dragging) {
+        if (moved && (e.target === grip || grip.contains(e.target))) {
+          isOpen() ? closeSheet() : openSheet(); // grip tap toggles
+        }
+        return;
+      }
+      dragging = false;
+      var dy = startY - c.clientY;              // + = up
+      var v = dy / Math.max(1, Date.now() - tStart); // px/ms
+      var range = Math.max(40, hTarget - peekH());
+      if (startedOpen) {
+        // close on a decisive downward drag or flick
+        settle(!(-dy > range * 0.3 || (v < -0.4 && dy < -16)));
+      } else {
+        settle(dy > range * 0.3 || (v > 0.4 && dy > 16));
+      }
+    }
+    panel.addEventListener("touchend", endDrag);
+    panel.addEventListener("touchcancel", function () {
+      if (dragging) { dragging = false; settle(startedOpen); } // snap back to where it started
+    });
+  })();
+</script>
+<script>
+  // Register service worker for offline app-shell (PWA installability).
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('SW register failed', e));
+    });
+  }
+</script>
+</body>
+</html>
